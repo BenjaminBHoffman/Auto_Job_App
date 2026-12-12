@@ -1,13 +1,13 @@
 """Tailor your own LaTeX resume with your own prompt (settings: resume.format: latex).
 
-Your prompt, config/tailor_prompt.txt, is the system prompt word for word. The agent sends Claude your base resume,
+Your prompt, config/tailor_prompt.txt, is the system prompt word for word. The agent sends the tailoring model your base resume,
 config/master_resume.tex, and the posting, compiles the reply with pdflatex, and checks it before anything is uploaded:
 
   layout   It must compile, fit on one page, and have no line that runs past the margin (what causes a wrapped line
-           that leaves an almost empty one). Problems go back to Claude, up to resume.fix_rounds times.
+           that leaves an almost empty one). Problems go back to the model, up to resume.fix_rounds times.
   claims   Every number, role heading, project, tech-stack item, and listed skill must appear in your base resume,
            commented substitutions included, and a second model checks each rewritten bullet against the bullets of
-           the same role or project. Problems go back to Claude in the same rounds; anything left sends the job to
+           the same role or project. Problems go back to the model in the same rounds; anything left sends the job to
            your review queue.
   privacy  Your name, email, phone, and profile links are swapped for placeholders before the resume leaves your
            laptop, and put back afterwards.
@@ -30,7 +30,6 @@ from .tailor import _flat, _numbers, run_checks
 
 log = logging.getLogger(__name__)
 
-WEB_SEARCH = "web_search_20260209"
 REQUIRED = ("NAME", "EMAIL", "PHONE")          # placeholders the tailored resume must keep
 _UNFILLED = re.compile(r"\[[A-Za-z]{1,3}\]|\bTODO\b|\bTBD\b")   # "[N] tables", left in a draft line
 
@@ -76,7 +75,7 @@ def redact(tex: str, profile: dict) -> tuple[str, dict[str, str]]:
 
 
 def restore(tex: str, mapping: dict[str, str]) -> tuple[str, list[str]]:
-    """Put your details back. Also returns which required details (name, email, phone) Claude dropped."""
+    """Put your details back. Also returns which required details (name, email, phone) the model dropped."""
     lost = [kind.lower() for kind in REQUIRED
             if any(t.startswith(f"JOBAGENT{kind}") for t in mapping)
             and not any(t.startswith(f"JOBAGENT{kind}") and t in tex for t in mapping)]
@@ -430,7 +429,7 @@ def _assess(tex: str, compiled: Compiled, lost: list[str], base_tex: str, facts:
     email = (profile.get("contact") or {}).get("email") or ""
     if email and _flat(email) not in _flat(compiled.text):
         final.append("text not extractable: your email doesn't come out of the PDF as text")
-    fixable = [c for c in claims if c.startswith("unsupported claim")]   # a failed check isn't Claude's to fix
+    fixable = [c for c in claims if c.startswith("unsupported claim")]   # a failed check isn't the model's to fix
     return layout, fixable, final
 
 
@@ -449,7 +448,7 @@ def tailor_latex(job, base_tex: str, prompt: str, profile: dict, settings: dict,
     redacted, mapping = redact(base_tex, profile)
     tools = None
     if opts["web_research"] and opts["web_searches"] > 0 and llm._local_backend(llm._split(models["tailor"])[0]) is None:
-        tools = [{"type": WEB_SEARCH, "name": "web_search", "max_uses": opts["web_searches"]}]
+        tools = [{"type": "web_search", "max_uses": opts["web_searches"]}]     # each provider runs its own
     messages = [_first_message(job, redacted)]
     notes: list[str] = []
     best: tuple | None = None                     # (tex, final problems, its PDF, its ATS match)
@@ -486,7 +485,7 @@ def tailor_latex(job, base_tex: str, prompt: str, profile: dict, settings: dict,
             if attempt + 1 < rounds:
                 messages += [{"role": "assistant", "content": reply}, {"role": "user", "content": feedback}]
         if best is None:
-            return LatexResume(None, out_pdf, "", notes, ["latex error: Claude never returned a LaTeX document"])
+            return LatexResume(None, out_pdf, "", notes, ["latex error: the tailoring model never returned a LaTeX document"])
         tex, final, attempt_pdf, score = best
         if score:
             notes.append(score.summary())

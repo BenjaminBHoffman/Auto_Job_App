@@ -136,11 +136,11 @@ class Verification(BaseModel):
     imap_mailbox: str = "INBOX"
 
 
-class Models(BaseModel):
-    score: str = "claude-haiku-5-5"
-    map_fields: str = "claude-haiku-5-5"
-    verify: str = "claude-haiku-5-5"
-    tailor: str = "claude-opus-5-5@medium"
+class Models(BaseModel):           # used only for steps settings.yaml leaves out
+    score: str = "openai/gpt-6-luna@low"
+    map_fields: str = "openai/gpt-6-luna@low"
+    verify: str = "openai/gpt-6-luna@low"
+    tailor: str = "openai/gpt-6.2-sol@medium"
 
 
 class Policy(BaseModel):
@@ -176,12 +176,12 @@ class ResumeSettings(BaseModel):
     web_research: bool = True
     web_searches: int = 5
     fix_rounds: int = 2
-    ats_target: int = 0                    # 0: report the ATS keyword score; 1-100: ask Claude to reach it honestly
+    ats_target: int = 0                    # 0: report the ATS keyword score; 1-100: ask the tailoring model to reach it honestly
 
 
 class VoiceSettings(BaseModel):
     enabled: bool = False
-    model: str = "claude-code/haiku"       # understands what you say; local/qwen4 keeps it on your Mac
+    model: str = "openai/gpt-6-luna@low"   # understands what you say; local/qwen4 keeps it on your Mac
     speech_engine: Literal["auto", "parakeet", "whisper"] = "auto"   # auto: Parakeet on Apple Silicon, else Whisper
     parakeet_model: str = "mlx-community/parakeet-tdt-0.6b-v3"
     speech_model: str = "base.en"          # local Whisper model: tiny.en, base.en, small.en (slower, more accurate)

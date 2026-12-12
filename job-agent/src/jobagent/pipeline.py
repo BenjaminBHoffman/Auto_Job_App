@@ -187,8 +187,8 @@ class Runner:
         return decisions
 
     def _plan_limit(self, error: Exception, what: str) -> None:
-        log.warning("Claude plan usage limit reached (%s); stopping: %s", error, what)
-        self.notify("Claude plan limit reached", f"Stopped for now: {what}.")
+        log.warning("usage limit reached (%s); stopping: %s", error, what)
+        self.notify("Usage limit reached", f"Stopped for now: {what}.")
 
     def apply_url(self, url: str, attended: bool = False, force: bool = False) -> gating.Decision:
         job = discovery.job_from_url(url, self.cfg.watchlist)

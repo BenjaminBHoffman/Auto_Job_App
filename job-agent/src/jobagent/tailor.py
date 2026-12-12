@@ -1,8 +1,8 @@
-"""Tailor the master resume to one posting with Claude, then check that nothing was invented.
+"""Tailor the master resume to one posting with the tailoring model, then check that nothing was invented.
 
 Enforced in code, not just requested in the prompt:
-  * Claude picks, orders, and rewords bullets, and every output bullet cites the master bullet ids it came from.
-  * Claude's output can't change company names, titles, dates, or education: the renderer reads those from your files.
+  * The model picks, orders, and rewords bullets, and every output bullet cites the master bullet ids it came from.
+  * Its output can't change company names, titles, dates, or education: the renderer reads those from your files.
   * Numbers in a rewritten bullet must appear in its sources, and skills must come from your skills list.
   * A second, cheaper model checks each rewrite against its sources.
 Anything that fails reverts to your original wording instead of failing the whole resume.

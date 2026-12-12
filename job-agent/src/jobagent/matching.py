@@ -1,4 +1,4 @@
-"""Rank postings: cheap hard filters first, then a Claude fit score for whatever survives.
+"""Rank postings: cheap hard filters first, then a model's fit score for whatever survives.
 
 At volume, send the score_fit requests through the Message Batches API instead (half price, results within hours).
 """

@@ -167,7 +167,9 @@ def test_doctor_runs_with_every_option_on(home, monkeypatch):
     path = home.config_file("settings")
     text = path.read_text().replace("map_fields: local/qwen4", "map_fields: kev/default") \
         .replace("score: local/qwen4", "score: magnitude/qwen4-35b-a3b")
-    path.write_text(text.replace("enabled: false\n  model: claude-code/haiku", "enabled: true\n  model: claude-code/haiku"))
+    voice_off = "enabled: false\n  model: openai/gpt-6-luna@low"
+    assert voice_off in text
+    path.write_text(text.replace(voice_off, "enabled: true\n  model: openai/gpt-6-luna@low"))
     monkeypatch.setenv("KEV_URL", "http://127.0.0.1:9")
     monkeypatch.setenv("MAGNITUDE_URL", "http://127.0.0.1:9/inference/v1")
     llm.configure_from_env()

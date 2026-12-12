@@ -7,7 +7,7 @@ text, so "C" doesn't count for "C++" and ".NET", "Node.js" and "CI/CD" stay inta
     score     weighted share of the posting's terms the tailored resume contains (required terms count double)
     ceiling   the best score your base resume could honestly reach: terms in neither are gaps, not to-dos
 
-With resume.ats_target set (your prompt asks for 90), LaTeX mode sends Claude the missing terms that your base resume
+With resume.ats_target set (your prompt asks for 90), LaTeX mode sends the tailoring model the missing terms that your base resume
 does contain, and only those, while fix rounds remain. Real applicant tracking systems each score differently, so
 treat this as a consistent yardstick, not a prediction.
 """

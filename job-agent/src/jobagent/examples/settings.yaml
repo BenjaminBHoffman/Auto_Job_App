@@ -40,20 +40,21 @@ verification:
   wait_seconds: 120              # then the agent pings you, exactly as for a CAPTCHA
   imap_mailbox: INBOX            # uses the email_alerts login and its keychain password
 
-# Each step runs on Claude (a model id, optionally with @low|medium|high|xhigh|max effort) or on a local model:
-# "ollama/<model>" for Ollama, or "local/<model>" for an OpenAI-compatible server such as llama.cpp's llama-server.
-# No local model server? Use claude-haiku-5-5 for the first three.
-# Decision models (kev/<model>, served by `llama serve -hf ggml-org/Kev-4B-GGUF`) can run map_fields and verify:
-# calibrated pick-one and yes-or-no answers in milliseconds. Compare first: jobagent evaluate --model kev/default
-# Magnitude (magnitude/<model id>) runs local models tuned to your Mac and recommends what fits (SETUP.md step 2.5).
-# No API key? "claude-code/<model>" (for example claude-code/opus@medium) runs a step through the Claude Code CLI
-# signed in with your Claude plan, against your plan's usage limits. Read the README section on it first.
+# Which model runs each step. A step can use:
+#   openai/<model>[@effort]    OpenAI's API with OPENAI_API_KEY, such as openai/gpt-6.2-sol@medium (SETUP.md 2.3)
+#   codex/<model>[@effort]     the Codex CLI signed in with your ChatGPT plan, instead of an API key
+#   local/<model>, ollama/<model>, magnitude/<model id>    a model on your Mac (SETUP.md 2.5)
+#   kev/<model>                a decision model, for map_fields and verify only; run `jobagent evaluate` first
+#   claude-opus-5-5@medium, claude-code/<model>            Claude, through its API or the Claude Code CLI
+# @effort is the reasoning effort: low, medium, high, xhigh, or max (none too, on GPT-6 Luna).
+# No local model server? openai/gpt-6-luna@low is a cheap stand-in for the first three (postings and form labels
+# then go to OpenAI; your personal values never do).
 models:
   score: local/qwen4             # fit scoring; pulling postings out of emails and HN threads
   map_fields: local/qwen4        # mapping form fields to your data sources
   verify: local/qwen4            # checking each rewritten bullet against its sources
-  tailor: claude-opus-5-5@medium # tailoring and drafted answers, the only paid step; covered by Max's API credit.
-                                 # Paying out of pocket? claude-sonnet-5-5@medium costs half as much.
+  tailor: openai/gpt-6.2-sol@medium   # tailoring and drafted answers: what employers read
+                                      # With a ChatGPT plan instead of an API key: codex/gpt-6.2-sol@medium
 
 # What "confident" means. See src/jobagent/gating.py.
 policy:
@@ -74,6 +75,7 @@ browser:
 
 # The fallback for sites with no adapter. Only runs with `--attended`, in a fresh browser with no logins, and never
 # submits: you confirm in the terminal.
+# The optional browser agent uses Claude's browser tool, so it needs a Claude API model and ANTHROPIC_API_KEY.
 browser_agent:
   enabled: false
   model: claude-sonnet-5-5@medium
@@ -84,7 +86,7 @@ notify:
   ntfy_topic: null               # set a private topic name to get pinged on your phone through ntfy.sh
 
 # How resumes are tailored.
-#   structured  The built-in flow: Claude picks and rewords bullets from master_resume.yaml, every bullet cites the
+#   structured  The built-in flow: the tailoring model picks and rewords bullets from master_resume.yaml, every bullet cites the
 #               lines it came from, and templates/resume.html renders the PDF. Needs nothing else installed.
 #   latex       Your own LaTeX resume (config/master_resume.tex) and your own prompt (config/tailor_prompt.txt,
 #               used word for word). Replies are compiled with pdflatex and checked for layout and for anything
@@ -94,17 +96,17 @@ resume:
   latex_master: master_resume.tex
   prompt_file: tailor_prompt.txt
   engine: pdflatex              # or latexmk
-  web_research: true            # let Claude search the web about the company (about 1 cent per search)
+  web_research: true            # let the tailoring model search the web about the company (a small fee per search)
   web_searches: 5               # most searches per resume
-  fix_rounds: 2                 # times layout or claim problems go back to Claude before the job comes to you
-  ats_target: 0             # 0: just report the ATS keyword score; 1-100: send Claude the missing terms your
+  fix_rounds: 2                 # times layout or claim problems go back to the model before the job comes to you
+  ats_target: 0             # 0: just report the ATS keyword score; 1-100: send the model the missing terms your
                                 # base resume supports until the score reaches this (your prompt asks for 90)
 
 # Talk to the agent: `jobagent voice` opens a small window with a microphone (SETUP.md step 14).
 # Speech is transcribed on your Mac; replies are spoken with your Mac's voices.
 voice:
   enabled: false
-  model: claude-code/haiku       # understands what you say; local/qwen4 keeps it on your Mac
+  model: openai/gpt-6-luna@low   # understands what you say; local/qwen4 keeps it on your Mac
   speech_engine: auto            # auto: Parakeet on Apple Silicon (faster; needs ffmpeg), else Whisper
   parakeet_model: mlx-community/parakeet-tdt-0.6b-v3
   speech_model: base.en          # Whisper model for transcription: tiny.en, base.en, small.en (slower, more accurate)

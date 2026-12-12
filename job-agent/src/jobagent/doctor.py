@@ -58,6 +58,47 @@ def _claude_code_checks(models: list[str]) -> list[tuple[bool, str]]:
     return results
 
 
+def _request_check(label: str, model: str) -> tuple[bool, str]:
+    """One tiny structured request (a fraction of a cent), to prove the whole path works."""
+    from pydantic import BaseModel
+
+    class Ping(BaseModel):
+        prime: bool
+    try:
+        answer = llm.structured(model, "Answer the question.", "Is 7 a prime number?", Ping, max_tokens=2000)
+    except Exception as e:
+        return _bad(label, str(e)[:200])
+    return _ok(label, model) if answer is not None and answer.prime else \
+        _bad(label, f"{model} answered without valid JSON for the agent's schema")
+
+
+def _openai_checks(models: list[str]) -> list[tuple[bool, str]]:
+    if not os.environ.get("OPENAI_API_KEY"):
+        return [_bad("OpenAI API key", "put OPENAI_API_KEY=sk-... in ~/job-search/.env (SETUP.md steps 2.3 and 4)")]
+    return [_ok("OpenAI API key")] + [_request_check("OpenAI request", m) for m in dict.fromkeys(models)]
+
+
+def _codex_checks(models: list[str]) -> list[tuple[bool, str]]:
+    import shutil
+    import subprocess
+    from . import openai_models
+    if shutil.which(openai_models.codex_bin()) is None:
+        return [_bad("Codex CLI", "install it with `npm install --global @openai/codex`, then run `codex login`")]
+    try:
+        proc = subprocess.run([openai_models.codex_bin(), "login", "status"], capture_output=True, text=True,
+                              timeout=60)
+    except (OSError, subprocess.TimeoutExpired):
+        proc = None
+    if proc is None or proc.returncode != 0:
+        return [_bad("Codex sign-in", "run `codex login` and choose Sign in with ChatGPT")]
+    status = (proc.stdout or proc.stderr).strip().splitlines()
+    results = [_ok("Codex", status[0][:80] if status else "signed in")]
+    if "api key" in (proc.stdout + proc.stderr).lower():
+        results.append((True, "  note  Codex is signed in with an API key, so codex/ steps bill the API, "
+                              "not your ChatGPT plan"))
+    return results + [_request_check("Codex request", m) for m in dict.fromkeys(models)]
+
+
 def _structured_checks(models: list[str]) -> list[tuple[bool, str]]:
     """Each local model must return JSON that matches the agent's schemas; some servers ignore the schema."""
     from pydantic import BaseModel
@@ -166,7 +207,7 @@ def run(paths: Paths) -> int:
         names = [llm._split(m)[0] for m in models]
         if any(n.startswith(llm.CLAUDE_CODE) for n in names):
             results += _claude_code_checks([m for m in models if llm._split(m)[0].startswith(llm.CLAUDE_CODE)])
-        if cfg.settings["browser_agent"]["enabled"] and cfg.settings["browser_agent"]["model"].startswith(llm.CLAUDE_CODE):
+        if cfg.settings["browser_agent"]["enabled"] and llm.provider(cfg.settings["browser_agent"]["model"]) != "anthropic":
             results.append(_bad("browser agent", "it uses Claude's browser tool through the API, so give "
                                                  "browser_agent.model an API model such as claude-sonnet-5-5@medium"))
         if any(n.startswith("magnitude/") for n in names):
@@ -177,8 +218,11 @@ def run(paths: Paths) -> int:
         if decision := [m for m in models if decisions.is_decision(m)]:
             results += _decision_checks(decision)
         results += _magnitude_note()
-        if any(llm._local_backend(n) is None and not n.startswith(llm.CLAUDE_CODE) and not decisions.is_decision(n)
-               for n in names):
+        if openai := [m for m in models if llm.provider(m) == "openai"]:
+            results += _openai_checks(openai)
+        if codex := [m for m in models if llm.provider(m) == "codex"]:
+            results += _codex_checks(codex)
+        if any(llm.provider(m) == "anthropic" for m in models):
             results.append(_ok("Anthropic API key") if os.environ.get("ANTHROPIC_API_KEY") else
                            _bad("Anthropic API key", "set ANTHROPIC_API_KEY (see .env.example)"))
         if any(n.startswith("ollama/") for n in names):

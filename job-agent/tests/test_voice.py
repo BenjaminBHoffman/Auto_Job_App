@@ -129,7 +129,7 @@ def test_when_the_model_cant_help(cfg, monkeypatch):
     def limited(*a, **k):
         raise llm.PlanLimitReached("Claude usage limit reached")
     monkeypatch.setattr(llm, "structured", limited)
-    assert "usage limit is reached" in bot.handle("find me jobs at startups")[0]
+    assert "usage limit or API credit is reached" in bot.handle("find me jobs at startups")[0]
 
 
 def test_one_run_at_a_time(tmp_path):

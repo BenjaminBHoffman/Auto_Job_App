@@ -1,10 +1,12 @@
-"""The one place that talks to models, so each step in settings.yaml can run on Claude or on a local model.
+"""The one place that talks to models, so each step in settings.yaml can run on OpenAI, Claude, or a local model.
 
     models:
-      score: ollama/qwen4            # Ollama on your laptop: no per-token cost
-      map_fields: local/qwen4        # any OpenAI-compatible local server (llama.cpp's llama-server, LM Studio, vLLM)
-      tailor: claude-opus-5-5@medium # anything else goes to the Claude API; "@low|medium|high|xhigh|max" sets effort
-      verify: claude-code/sonnet     # the Claude Code CLI signed in with your Claude plan: no API key (see _claude_code)
+      score: ollama/qwen4                # Ollama on your laptop: no per-token cost
+      map_fields: local/qwen4            # any OpenAI-compatible local server (llama-server, LM Studio, vLLM)
+      tailor: openai/gpt-6.2-sol@medium  # OpenAI's API with OPENAI_API_KEY; see openai_models.py
+      verify: codex/gpt-6-luna@low       # the Codex CLI signed in with your ChatGPT plan: no API key
+    Also: claude-opus-5-5@medium (the Claude API), claude-code/<model> (the Claude Code CLI), magnitude/<id>,
+    and kev/<model> for the steps that only choose (see decisions.py). "@effort" sets reasoning effort.
 
 Ollama calls use its native /api/chat with `format` set to the step's JSON schema, temperature 0, and an explicit
 context window: Ollama's default window can be too small for a resume plus a posting, and it truncates without an
@@ -41,6 +43,8 @@ def configure_from_env() -> None:
 configure_from_env()
 
 CLAUDE_CODE = "claude-code/"
+OPENAI, CODEX = "openai/", "codex/"
+ANTHROPIC_WEB_SEARCH = "web_search_20260209"     # Anthropic's server-side web search tool
 CLAUDE_CODE_BIN: str | None = None      # set in tests; otherwise $JOBAGENT_CLAUDE_BIN, then "claude" on PATH
 _LIMIT = re.compile(r"usage limit|limit (?:reached|will reset)|hit your (?:usage )?limit|rate.?limit|out of usage", re.I)
 
@@ -178,8 +182,17 @@ def _claude_code(name: str, effort: str | None, system: str | list[dict], user: 
     return data.get("result") or ""
 
 
+def provider(model: str) -> str:
+    """Who answers a model string: openai, codex, claude-code, decision, local, or anthropic (the Claude API)."""
+    name = _split(model)[0]
+    for prefix, kind in ((OPENAI, "openai"), (CODEX, "codex"), (CLAUDE_CODE, "claude-code"), ("kev/", "decision")):
+        if name.startswith(prefix):
+            return kind
+    return "local" if _local_backend(name) else "anthropic"
+
+
 def _split(model: str) -> tuple[str, str | None]:
-    """'claude-opus-5-5@medium' -> ('claude-opus-5-5', 'medium'). Effort only affects Claude; local models ignore it."""
+    """'gpt-6.2-sol@medium' -> ('gpt-6.2-sol', 'medium'). Effort applies to OpenAI and Claude; local models ignore it."""
     name, _, effort = model.partition("@")
     return name, effort or None
 
@@ -204,6 +217,21 @@ def structured(model: str, system: str | list[dict], user: str, output: type[T],
     """A validated `output` object, or None when the model didn't produce one. Callers fail safe on None: unmapped
     fields come to you, unchecked rewrites revert to your wording, and an unscored posting is left for the next run."""
     name, effort = _split(model)
+    if name.startswith((OPENAI, CODEX)):
+        from . import openai_models
+        schema = _inline_refs(output.model_json_schema())
+        if name.startswith(OPENAI):
+            raw = openai_models.respond(name, effort, _system_text(system), user, schema, max(max_tokens, 4000))
+        else:
+            raw = openai_models.codex(name, effort, _system_text(system), user, schema)
+        try:
+            return output.model_validate_json(raw)
+        except ValueError:
+            found = _json_in(raw)                 # a reply wrapped in prose or code fences
+            try:
+                return output.model_validate(found) if found is not None else None
+            except ValueError:
+                return None
     if name.startswith(CLAUDE_CODE):
         raw = _claude_code(name, effort, system, user, _inline_refs(output.model_json_schema()))
         try:
@@ -233,6 +261,12 @@ def structured(model: str, system: str | list[dict], user: str, output: type[T],
 
 def text(model: str, system: str | list[dict], user: str, max_tokens: int = 4000) -> str:
     name, effort = _split(model)
+    if name.startswith(OPENAI):
+        from . import openai_models
+        return openai_models.respond(name, effort, _system_text(system), user, max_tokens=max_tokens).strip()
+    if name.startswith(CODEX):
+        from . import openai_models
+        return openai_models.codex(name, effort, _system_text(system), user).strip()
     if name.startswith(CLAUDE_CODE):
         return _claude_code(name, effort, system, user).strip()
     if backend := _local_backend(name):
@@ -249,17 +283,27 @@ def _as_text(content) -> str:
 
 def chat(model: str, system: str | list[dict], messages: list[dict], max_tokens: int = 32000,
          tools: list[dict] | None = None) -> str:
-    """A conversation of several turns; returns the reply's text. Claude runs server tools such as web search on
-    Anthropic's side. A local model gets the conversation as one prompt, without tools."""
+    """A conversation of several turns; returns the reply's text. tools holds {"type": "web_search", "max_uses": n}
+    to allow web search, which each provider runs its own way. A local model gets the conversation as one prompt,
+    without tools."""
     name, effort = _split(model)
     transcript = "\n\n".join(f"[{m['role']}]\n{_as_text(m['content'])}" for m in messages)
+    if name.startswith(OPENAI):               # the turns as they are; your system prompt as the instructions
+        from . import openai_models
+        turns = [{"role": m["role"], "content": _as_text(m["content"])} for m in messages]
+        return openai_models.respond(name, effort, _system_text(system), turns, max_tokens=max_tokens,
+                                     web_search=bool(tools)).strip()
+    if name.startswith(CODEX):
+        from . import openai_models
+        return openai_models.codex(name, effort, _system_text(system), transcript, web_search=bool(tools)).strip()
     if name.startswith(CLAUDE_CODE):          # the conversation so far, as one prompt; your system prompt as is
         return _claude_code(name, effort, system, transcript, web_search=bool(tools)).strip()
     if backend := _local_backend(name):
         return backend(name, system, transcript, None, max_tokens).strip()
     extra: dict[str, Any] = {"output_config": {"effort": effort}} if effort else {}
     if tools:
-        extra["tools"] = tools
+        extra["tools"] = [{"type": ANTHROPIC_WEB_SEARCH, "name": "web_search", "max_uses": t.get("max_uses", 5)}
+                          if t.get("type") == "web_search" else t for t in tools]
     convo, parts = list(messages), []
     for _ in range(5):            # a long web search can pause the turn; sending it back lets Claude continue
         with _claude().messages.stream(model=name, max_tokens=max_tokens, system=system, messages=convo,

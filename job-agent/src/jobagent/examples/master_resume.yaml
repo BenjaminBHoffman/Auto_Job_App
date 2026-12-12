@@ -1,7 +1,7 @@
 # master_resume.yaml: everything you could ever put on a resume.
 #
-# Claude selects, orders, and rewords from this file; it cannot add to it. Every bullet needs a unique id.
-# Contact details and education live in profile.yaml, so they never go to Claude.
+# The tailoring model selects, orders, and rewords from this file; it cannot add to it. Every bullet needs a unique id.
+# Contact details and education live in profile.yaml, so they never go to a cloud model.
 
 summary: >
   Backend engineer with three years of experience building data pipelines and APIs in Python and Go.

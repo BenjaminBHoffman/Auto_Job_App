@@ -60,7 +60,7 @@ def _norm(s: str | None) -> str:
 
 
 def _text(markup: str | None) -> str:
-    """HTML to plain text, keeping link targets as 'anchor [url]' so Claude can hand back real URLs."""
+    """HTML to plain text, keeping link targets as 'anchor [url]' so the model can hand back real URLs."""
     s = re.sub(r"<(script|style)\b.*?</\1>", " ", markup or "", flags=re.S | re.I)
     s = re.sub(r'<a\b[^>]*?href="([^"]+)"[^>]*>(.*?)</a>', r" \2 [\1] ", s, flags=re.S | re.I)
     s = re.sub(r"<[^>]+>", " ", s)
@@ -225,7 +225,7 @@ def github_list(repo: str, branch: str = "dev", path: str = ".github/scripts/lis
     return jobs
 
 
-# ---------- 3. Alert emails and 4. HN, both turned into Jobs by Claude ----------
+# ---------- 3. Alert emails and 4. HN, both turned into Jobs by the scoring model ----------
 
 def alert_email_texts(host: str, mailbox: str, user: str, password: str, days: int = 2) -> list[str]:
     """Plain-text versions (link targets kept) of recent emails in one mailbox or Gmail label."""

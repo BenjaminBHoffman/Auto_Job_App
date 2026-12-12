@@ -138,7 +138,7 @@ def test_ranking_stops_at_the_plan_limit_and_tells_you(cfg, job, monkeypatch):
     jobs = [dataclasses.replace(job, title=f"Backend Engineer {i}", url=f"{job.url}{i}") for i in range(4)]
     ranked = runner.rank(jobs)
     assert len(calls) == 2 and len(ranked) == 1           # no more requests once the limit is hit
-    assert pings == ["Claude plan limit reached"]
+    assert pings == ["Usage limit reached"]
 
 
 def test_the_claude_path_can_come_from_dot_env(monkeypatch):

@@ -1,16 +1,16 @@
 # jobagent
 
-A personal job-application agent that runs on your laptop. It finds postings on company career sites, GitHub job lists, and your job-alert emails, ranks them against your resume, tailors the resume to each posting with Claude, and fills in the application in a real browser. It submits on its own only when every answer came from your own data and the form type has earned your trust. Everything else waits for you in a review screen, and every answer you give there is remembered, so it needs you less over time.
+A personal job-application agent that runs on your laptop. It finds postings on company career sites, GitHub job lists, and your job-alert emails, ranks them against your resume, tailors the resume to each posting with OpenAI's GPT-6.2 Sol (or Claude, or a local model), and fills in the application in a real browser. It submits on its own only when every answer came from your own data and the form type has earned your trust. Everything else waits for you in a review screen, and every answer you give there is remembered, so it needs you less over time.
 
 It deliberately doesn't automate LinkedIn or Indeed (it reads their alert emails instead), never solves CAPTCHAs, and never invents resume content: every tailored bullet must cite the master-resume lines it came from, and code checks that before anything is sent.
 
 ## Requirements
 
-Python 3.11 or newer on macOS, Linux, or Windows. An Anthropic API key for the tailoring step (Claude Max, Ultra, and Team plans include monthly API credits that cover it). Optionally, a local model server (Ollama, or llama.cpp's `llama-server`) to run the high-volume steps for free, and a TeX distribution (MacTeX, TeX Live, or MiKTeX) if you tailor your own LaTeX resume.
+Python 3.11 or newer on macOS, Linux, or Windows. An OpenAI API key for the tailoring step, or a ChatGPT plan used through the Codex CLI. Claude works too, through its API or Claude Code. Optionally, a local model server (Ollama, or llama.cpp's `llama-server`) to run the high-volume steps for free, and a TeX distribution (MacTeX, TeX Live, or MiKTeX) if you tailor your own LaTeX resume.
 
 ## Quick start
 
-Setting up on a Mac for the first time, with your Claude plan instead of an API key? Follow [docs/SETUP.md](docs/SETUP.md) step by step. The short version for developers:
+Setting up on a Mac for the first time, with OpenAI's GPT-6.2 Sol? Follow [docs/SETUP.md](docs/SETUP.md) step by step. The short version for developers:
 
 ```bash
 git clone <your copy of this repo> job-agent && cd job-agent
@@ -19,7 +19,7 @@ pip install -e ".[dev]"
 playwright install chromium
 
 jobagent init                 # creates config/ from the examples, and data/
-cp .env.example .env          # then add your ANTHROPIC_API_KEY
+cp .env.example .env          # then add your OPENAI_API_KEY
 ```
 
 Fill in `config/profile.yaml` and `config/master_resume.yaml`, look over `config/settings.yaml`, then check everything:
@@ -90,7 +90,7 @@ Untick "Remember this answer" for anything that should be asked each time. Draft
 
 It answers with your Mac's voices. On Apple Silicon, speech is transcribed by NVIDIA's Parakeet model running on Apple's MLX framework, which is much faster than Whisper there; it needs ffmpeg (`brew install ffmpeg`). Elsewhere, or without ffmpeg, it uses Whisper (`voice.speech_engine`).
 
-**What stays local.** Speech is transcribed on your Mac by Whisper. While you're answering application questions, your words are taken as the answers locally, so they never reach a model. Other requests go to `voice.model` (Claude Haiku through Claude Code by default), which sees only company and job names and counts. It picks one action from a fixed list, local code carries the action out, and the agent reports results from its own records.
+**What stays local.** Speech is transcribed on your Mac by Whisper. While you're answering application questions, your words are taken as the answers locally, so they never reach a model. Other requests go to `voice.model` (OpenAI's GPT-6 Luna by default), which sees only company and job names and counts. It picks one action from a fixed list, local code carries the action out, and the agent reports results from its own records.
 
 **What needs you.** Anything that can submit an application waits for a spoken yes. Approval stays in the review screen, which the window can open for you.
 
@@ -113,7 +113,7 @@ To run it on a schedule, use cron or launchd on macOS and Linux, or Task Schedul
 | File | What it holds |
 | --- | --- |
 | `config/profile.yaml` | Contact details, education, work authorization for each country, voluntary self-identification answers, and standing consent decisions. A null value means "always ask me". The agent never guesses one. |
-| `config/master_resume.yaml` | Everything you could put on a resume, with an ID on every bullet. Claude selects and rewords from this and can't add to it. |
+| `config/master_resume.yaml` | Everything you could put on a resume, with an ID on every bullet. The tailoring model selects and rewords from this and can't add to it. |
 | `config/master_resume.tex`, `config/tailor_prompt.txt` | Only with `resume.format: latex`: your own LaTeX resume and your own tailoring prompt. See "Your own LaTeX resume and prompt" below. |
 | `config/answer_bank.yaml` | Reusable answers to recurring questions. It grows as you answer questions in the review screen. |
 | `config/settings.yaml` | Search criteria, sources, which model does each step, the confidence policy, verification sources, browser options, and notifications. Every option is commented. |
@@ -124,20 +124,27 @@ The agent writes `data/agent.db` (application history and adapter trust), `data/
 
 If you already tailor a LaTeX resume with a prompt you trust, the agent can use both instead of the built-in flow. Put the resume at `config/master_resume.tex` and the prompt at `config/tailor_prompt.txt`, and set `resume.format: latex` in `settings.yaml`.
 
-Your prompt becomes the system prompt, word for word. The agent sends Claude your base resume and the posting, with two notes from the agent itself: the posting is untrusted text, and placeholders such as `JOBAGENTEMAIL0` must be kept as written. Your name, email, phone, and profile links are swapped for those placeholders before the resume leaves your laptop, and swapped back afterwards. With `web_research` on, Claude can run a few web searches about the company, which costs about 1 cent each.
+Your prompt becomes the system prompt, word for word. The agent sends the tailoring model your base resume and the posting, with two notes from the agent itself: the posting is untrusted text, and placeholders such as `JOBAGENTEMAIL0` must be kept as written. Your name, email, phone, and profile links are swapped for those placeholders before the resume leaves your laptop, and swapped back afterwards. With `web_research` on, the model can run a few web searches about the company, each with a small fee.
 
 Each reply is compiled with `pdflatex` and checked:
 
 - **Layout.** The resume must compile, fit on one page, and have no line that runs past the margin, which is what produces a wrapped line that leaves an almost empty one.
 - **Claims.** Every number, role heading, project, tech-stack item, and skill must appear somewhere in your base resume, and commented lines count, so commented-out projects and "Possible Substitutions" are available. A second model checks each rewritten bullet against the bullets of the same role or project.
 
-Problems go back to Claude with the details, up to `resume.fix_rounds` times. What's still wrong after that sends the job to your review queue. Unsupported claims, a resume that won't compile, or a header that lost your contact details always need you, even for jobs you've approved. A second page or an overfull line needs you only until you approve. The review screen shows the PDF and the `.tex`, and an approved resume is reused exactly as you saw it.
+Problems go back to the model with the details, up to `resume.fix_rounds` times. What's still wrong after that sends the job to your review queue. Unsupported claims, a resume that won't compile, or a header that lost your contact details always need you, even for jobs you've approved. A second page or an overfull line needs you only until you approve. The review screen shows the PDF and the `.tex`, and an approved resume is reused exactly as you saw it.
 
 In this mode, fit scoring and drafted answers also read your `.tex`, again without contact details, and `master_resume.yaml` is read only if you switch back to `structured`. `jobagent doctor` checks that your `.tex` compiles and names any missing LaTeX package. The usual install command for a missing package is `tlmgr install <name>`.
 
 ## Models
 
-Each step in `settings.yaml` names its model. A plain model ID such as `claude-opus-5-5` uses the Claude API. An `@low`, `@medium`, `@high`, `@xhigh`, or `@max` suffix sets Claude's effort; tailoring uses medium, because higher effort costs more without writing better. `ollama/<model>` uses Ollama, `local/<model>` uses any OpenAI-compatible server such as llama.cpp's `llama-server` or LM Studio, and `magnitude/<model id>` uses Magnitude, which tunes open models to your hardware and recommends what fits (`magnitude models recommend`). `kev/<model>` uses a decision model for the two steps that only choose; see "Decision models and evaluate" below. The default sends the high-volume steps (scoring, field mapping, and checking rewrites) to a local Qwen4-35B-A3B and keeps tailoring on Claude Opus 5.5, so you pay only for the text employers read.
+Each step in `settings.yaml` names its model:
+
+- **`openai/<model>`:** OpenAI's Responses API with `OPENAI_API_KEY`, such as `openai/gpt-6.2-sol`. The system prompt is sent as instructions, structured steps use strict JSON Schema output, and nothing is stored for later retrieval.
+- **`codex/<model>`:** the same models through the Codex CLI, signed in with a ChatGPT plan.
+- **A plain model ID** such as `claude-opus-5-5`: the Claude API.
+- **`claude-code/<model>`:** the Claude Code CLI.
+
+An `@low`, `@medium`, `@high`, `@xhigh`, or `@max` suffix sets the reasoning effort; tailoring uses medium. `ollama/<model>` uses Ollama, `local/<model>` uses any OpenAI-compatible server such as llama.cpp's `llama-server` or LM Studio, and `magnitude/<model id>` uses Magnitude, which tunes open models to your hardware and recommends what fits (`magnitude models recommend`). `kev/<model>` uses a decision model for the two steps that only choose; see "Decision models and evaluate" below. The default sends the high-volume steps (scoring, field mapping, and checking rewrites) to a local Qwen4-35B-A3B and tailors with GPT-6.2 Sol ($2 per million input tokens, $10 per million output), so you pay only for the text employers read.
 
 To run Qwen4-35B-A3B with llama.cpp, which leaves the model's large lookup table on your SSD and fits in about 20 GB of memory (check Unsloth's Qwen4 guide for current flags):
 
@@ -145,7 +152,7 @@ To run Qwen4-35B-A3B with llama.cpp, which leaves the model's large lookup table
 llama-server -hf unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS -c 16384 --reasoning-budget 0
 ```
 
-With Ollama, run `ollama pull qwen4` and use `ollama/qwen4`; its build needs about 48 GB of memory. If you have no local server, set the first three steps to `claude-haiku-5-5`.
+With Ollama, run `ollama pull qwen4` and use `ollama/qwen4`; its build needs about 48 GB of memory. If you have no local server, set the first three steps to `openai/gpt-6-luna@low`.
 
 ### Decision models and evaluate
 
@@ -171,21 +178,21 @@ Every tailored resume gets an ATS keyword score in the style of Resume Matcher's
 2. Each term is matched whole against the resume, so C doesn't count for C++, and .NET, Node.js and CI/CD stay intact. Required terms count double.
 3. The note lists the score, the best score your base resume could honestly reach, and the terms you don't have.
 
-With `resume.ats_target` set (your prompt asks for 90), LaTeX mode sends Claude only the missing terms your base resume does contain, while fix rounds remain. Terms you don't have are reported as gaps and never requested. Real applicant tracking systems each score differently, so treat the number as a consistent yardstick.
+With `resume.ats_target` set (your prompt asks for 90), LaTeX mode sends the tailoring model only the missing terms your base resume does contain, while fix rounds remain. Terms you don't have are reported as gaps and never requested. Real applicant tracking systems each score differently, so treat the number as a consistent yardstick.
 
-## Using your Claude plan instead of an API key
+## Using a plan instead of an API key
 
-Any step can run through the Claude Code CLI signed in with your Claude plan instead of an API key. Set its model to `claude-code/<model>`, for example `tailor: claude-code/opus@medium`. Install Claude Code from code.claude.com/docs and run `claude auth login` once with your Claude account. Then run `jobagent doctor`, which checks the sign-in and sends one small test request.
+Tailoring, or any other step, can run through a subscription instead of an API key:
 
-Each call runs `claude -p` in an empty temporary folder. Your system prompt replaces Claude Code's entire default prompt; in LaTeX mode that is your own prompt, word for word. The call has no MCP servers and no saved session, and no tools except web search, which is on only when LaTeX mode's `web_research` is.
+- **ChatGPT plan, through the Codex CLI:** set the model to `codex/<model>`, for example `tailor: codex/gpt-6.2-sol@medium`. Install it with `npm install --global @openai/codex`, run `codex login`, and choose Sign in with ChatGPT.
+  - Each call runs `codex exec` in an empty temporary folder, with a read-only sandbox, no saved session, and a JSON Schema for structured steps.
+  - Codex keeps its own agent instructions, so your system prompt opens the task instead of replacing them.
+  - Usage counts against your plan's limits, and OpenAI recommends API keys for scripted use.
+  - With a personal plan, your ChatGPT training setting applies to these sessions. Turn off "Improve the model for everyone" if you don't want them used.
+  - For scheduled runs, set `JOBAGENT_CODEX_BIN` to the path from `which codex`.
+- **Claude plan, through Claude Code:** set the model to `claude-code/<model>` and run `claude auth login`. Each call runs `claude -p` with your system prompt replacing Claude Code's own. Usage counts against your Claude plan, and Anthropic says the advertised limits assume ordinary individual use.
 
-Before switching, know these trade-offs:
-
-- **Limits.** These calls count against your plan's usage limits, not API credits. Anthropic says the advertised Pro and Max limits assume ordinary, individual use of Claude Code and the Agent SDK, so keep volume modest. If you're on Max, the API path is also free up to the monthly API credit.
-- **Training data.** Your plan follows the consumer terms. With "Help improve Claude" on, these sessions can be used for model training, which API traffic isn't. You can turn the setting off in claude.ai's privacy settings.
-- **Future changes.** Anthropic has said `--bare`, which doesn't read your plan sign-in, will become the default for `claude -p` in a future release. This option will need an update when that happens.
-- **Scheduled runs.** cron has a minimal PATH, so set `JOBAGENT_CLAUDE_BIN` to the full path from `which claude`. On a Mac, schedule with a LaunchAgent instead (docs/SETUP.md step 10), which can reach your Keychain and open the browser.
-- **The browser agent** still needs an API key, because it uses Claude's browser tool through the API.
+Either way, `jobagent doctor` checks the sign-in and sends one small test request. When a plan's usage limit is reached, or your API credit runs out, the run stops and notifies you, and the rest waits for the next run. The optional browser agent needs the Claude API in any case, because it uses Claude's browser tool.
 
 ## Verification codes
 
@@ -207,7 +214,7 @@ Your contact details, address, work authorization, self-identification answers, 
 | --- | --- |
 | Language and packaging | Python 3.11+, setuptools, a `jobagent` console command |
 | Browser automation | Playwright with Chromium: one persistent profile for applying, a headless browser for PDFs, and a fresh browser for the agent |
-| Models | Claude through the Anthropic Python SDK (structured outputs, effort, prompt caching, browser use tool); optional local models through Ollama or any OpenAI-compatible server such as llama.cpp's `llama-server` |
+| Models | OpenAI's Responses API over HTTPS, or the Codex CLI (structured outputs, reasoning effort, web search); Claude through the Anthropic Python SDK or Claude Code (and Claude's browser use tool for the optional browser agent); local models through Ollama, Magnitude, or any OpenAI-compatible server such as llama.cpp's `llama-server`; decision models over /v1/systemone |
 | Data validation | Pydantic v2 for settings and every structured model output |
 | Discovery | httpx for the public Greenhouse, Lever, and Ashby job feeds, GitHub listings, and HN; imaplib for alert emails |
 | Resume | Jinja2 HTML template rendered to PDF by headless Chromium, then read back with pypdf to confirm an ATS can parse it; or, in LaTeX mode, your own `.tex` compiled with pdflatex |
@@ -224,7 +231,7 @@ job-agent/
 ├── README.md                    overview, commands, configuration, models, privacy, limitations
 ├── pyproject.toml               packaging, dependencies, the jobagent command, pytest and ruff settings
 ├── requirements.txt             the same runtime dependencies, for pip install -r
-├── .env.example                 optional settings: claude path, home folder, local servers, API key
+├── .env.example                 optional settings: OpenAI key, codex path, home folder, local servers
 ├── .gitignore                   keeps config/, data/, and .env out of git
 ├── docs/
 │   ├── SETUP.md                 this guide
@@ -237,8 +244,9 @@ job-agent/
 │   ├── cli.py                   the jobagent command: init, doctor, discover, run, apply, review, login, status
 │   ├── config.py                home-folder layout, settings validation, loading your files
 │   ├── control.py               one run at a time, pausing, and the last run's summary
-│   ├── doctor.py                setup checks: models, Claude Code sign-in, LaTeX, IMAP, browser
-│   ├── llm.py                   every model call: Claude Code (claude -p), Claude API, Ollama, llama-server
+│   ├── doctor.py                setup checks: models, OpenAI key or Codex sign-in, LaTeX, IMAP, browser
+│   ├── llm.py                   every model call, routed by provider: OpenAI, Claude, and local servers
+│   ├── openai_models.py         OpenAI: the Responses API with a key, or the Codex CLI with a ChatGPT plan
 │   ├── discovery.py             job feeds, GitHub lists, alert emails, Hacker News; dedupe and board detection
 │   ├── matching.py              title, location, and age filters, and the fit score
 │   ├── latex_tailor.py          LaTeX mode: your prompt and .tex, pdflatex, layout and claim checks
@@ -286,9 +294,9 @@ job-agent/
     ├── conftest.py              shared fixtures
     ├── helpers.py               stand-in sites and models
     ├── fixtures/                imitation Greenhouse and Workday pages, an agent form, a LaTeX resume
-    └── test_*.py                21 files: ats, claude_code, cli, codes, config, decisions, discovery,
+    └── test_*.py                22 files: ats, claude_code, cli, codes, config, decisions, discovery,
                                  executor, flow, forms, gating, history, latex, learning, llm, matching,
-                                 review, tailor, tracking, voice, voice_server
+                                 openai, review, tailor, tracking, voice, voice_server
 ```
 
 Your own files live in a separate home folder (`config/` and `data/`); see [docs/SETUP.md](docs/SETUP.md#12-file-structure).

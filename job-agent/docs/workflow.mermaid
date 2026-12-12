@@ -85,7 +85,7 @@ flowchart TD
         direction LR
         Lc["Code, no model"]:::code
         Ll["Local model, free per token"]:::local
-        La["Claude API, paid per token"]:::claude
+        La["Cloud model API: GPT-6.2 Sol by default, paid per token"]:::cloud
         Lh["Needs you"]:::human
         Le["Outside system"]:::ext
     end
@@ -112,7 +112,7 @@ flowchart TD
     end
 
     subgraph TAILOR["3 · Tailor the resume"]
-        WRITE["Pick, order, and reword bullets for this posting<br/>every bullet cites its master-resume bullet IDs<br/>missing requirements reported, never added"]:::claude
+        WRITE["Pick, order, and reword bullets for this posting<br/>every bullet cites its master-resume bullet IDs<br/>missing requirements reported, never added"]:::cloud
         CHECKS["Code checks: unknown IDs dropped<br/>new numbers or unlisted skills revert<br/>titles, dates, employers come from your file"]:::code
         VERIFY["Second check: does any rewrite<br/>claim more than its sources?<br/>unsupported rewrites revert"]:::local
         PDF["Render PDF in headless Chromium<br/>then extract the text to confirm<br/>an ATS can read every bullet"]:::code
@@ -134,15 +134,15 @@ flowchart TD
         CACHE{"Mapping approved<br/>before?"}:::code
         MAP["Map each field to a source<br/>sees labels and profile field names only"]:::local
         VALUES["Fill values locally<br/>profile · work authorization for the job's country<br/>self-ID answers · answer bank · resume upload<br/>dropdown options matched in code"]:::code
-        DRAFT["Draft open-ended answers<br/>from resume facts only"]:::claude
+        DRAFT["Draft open-ended answers<br/>from resume facts only"]:::cloud
         TYPE["Enter values on the page"]:::code
         MORE{"Another page, and every<br/>required field answered?"}:::code
-        BAGENT["Optional, attended runs only: Claude browser use tool<br/>in a fresh browser with no logins, typing placeholders<br/>executor blocks submit, agree, and off-site moves"]:::claude
+        BAGENT["Optional, attended runs only: Claude's browser use tool<br/>in a fresh browser with no logins, typing placeholders<br/>executor blocks submit, agree, and off-site moves"]:::cloud
         PRIV["Never sent to any model:<br/>contact details · address · work authorization<br/>self-ID answers · passwords<br/>email and text contents · verification codes"]:::note
     end
 
     subgraph GATE["5 · Decide"]
-        GATECHK["Auto-submit only if all hold:<br/>fit 80+ scored on the full posting<br/>every required answer from your profile or answer bank<br/>no always-ask field: government ID, date of birth,<br/>background check, references, assessment<br/>no Claude draft awaiting review<br/>adapter trusted · resume passed the ATS check<br/>fewer than 15 auto-submits today<br/>fewer than 2 earlier applications here in 30 days"]:::code
+        GATECHK["Auto-submit only if all hold:<br/>fit 80+ scored on the full posting<br/>every required answer from your profile or answer bank<br/>no always-ask field: government ID, date of birth,<br/>background check, references, assessment<br/>no drafted answer awaiting review<br/>adapter trusted · resume passed the ATS check<br/>fewer than 15 auto-submits today<br/>fewer than 2 earlier applications here in 30 days"]:::code
         OK{"All hold?"}:::code
         SUBMIT["Submit"]:::ext
         CONF{"Confirmation<br/>seen?"}:::code
@@ -224,7 +224,7 @@ flowchart TD
 
     classDef code fill:#eef1f5,stroke:#5b6b7f,color:#1d2733
     classDef local fill:#e2f3e6,stroke:#2f7d4a,color:#123d22
-    classDef claude fill:#f7e6d9,stroke:#b5622b,color:#4a2408
+    classDef cloud fill:#f7e6d9,stroke:#b5622b,color:#4a2408
     classDef human fill:#fff2c2,stroke:#a68400,color:#4a3b00
     classDef ext fill:#e0ebfa,stroke:#3367b5,color:#0f2a52
     classDef note fill:#ffffff,stroke:#999999,stroke-dasharray: 4 3,color:#333333

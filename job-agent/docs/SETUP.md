@@ -1,4 +1,4 @@
-# Setting up jobagent on your Mac, with Claude Code instead of an API key
+# Setting up jobagent on your Mac, with OpenAI's GPT-6.2 Sol
 
 This guide takes you from nothing installed to a scheduled agent. It assumes macOS 13 or newer and the config files made for you (`jobagent-config.zip`). Commands go in Terminal (Applications > Utilities > Terminal). Lines starting with `#` are comments; don't type them.
 
@@ -16,7 +16,7 @@ The order matters: each step's check passes only if the steps before it worked. 
 8. Check everything with `jobagent doctor`
 9. First runs, with you watching
 10. Schedule it
-11. How the Claude Code path works, and your plan's limits
+11. How the OpenAI connection works, and what it costs
 12. File structure
 13. Troubleshooting
 14. Talk to it
@@ -25,12 +25,15 @@ The order matters: each step's check passes only if the steps before it worked. 
 
 ## 1. What you need before you start
 
-- **A paid Claude plan.** Claude Code needs Pro, Max, Team, or Enterprise; the free plan doesn't include it. Max is the comfortable choice if you'll tailor many resumes a day.
+- **A way to reach OpenAI's models.** This guide sets up an **OpenAI API account** with billing (platform.openai.com). A paid **ChatGPT plan** used through the Codex CLI also works; step 2.3 covers both.
 - **Your Gmail account** (hoffmanbb10@gmail.com) with access to Google Account security settings.
 - **Disk space:** about 8 GB for the tools, plus 20 to 40 GB if you run the local model in step 2.5.
 - **Your Mac's memory.** Apple menu > About This Mac > Memory. You'll use the number in step 2.5.
 
-Before anything else, decide on one privacy setting. Your plan follows Anthropic's consumer terms, so with **Help improve Claude** turned on, sessions run through your plan, including these, can be used to train models. If you don't want your resume and job applications used that way, turn it off at claude.ai > Settings > Privacy.
+One privacy point first, which depends on how you connect:
+
+- **With an API key:** OpenAI doesn't use what you send to train its models by default, and the agent asks it not to keep responses for later retrieval.
+- **With a personal ChatGPT plan through Codex:** your ChatGPT training setting applies, and it's on by default for Free, Plus, and Pro. If you don't want your resume and applications used that way, turn off **Improve the model for everyone** under ChatGPT Settings > Data controls.
 
 ## 2. Install the tools
 
@@ -51,30 +54,29 @@ brew install python@3.12
 python3.12 --version            # expect Python 3.12.x
 ```
 
-### 2.3 Claude Code, signed in with your plan
+### 2.3 Connect to OpenAI
+
+Pick one way. The settings made for you use the first.
+
+**A. An API key (recommended).** OpenAI recommends API keys for scripted use, and it's the only way your tailoring prompt is used word for word as the model's instructions.
+
+1. Sign in at platform.openai.com, open **API keys**, and create a key named `jobagent`. Copy it now; it's shown only once.
+2. Under **Billing**, add a payment method or prepaid credit. GPT-6.2 Sol costs $2 per million input tokens and $10 per million output tokens; step 11 estimates what that comes to per application.
+3. Keep the key handy for step 4, where it goes into `~/job-search/.env`.
+
+**B. Your ChatGPT plan, through the Codex CLI.** No API key; usage counts against your plan's limits instead.
 
 ```bash
-curl -fsSL https://claude.ai/install.sh | bash
+brew install node                        # skip if `npm --version` already works
+npm install --global @openai/codex
+codex login                              # opens your browser; choose Sign in with ChatGPT
+codex login status
 ```
 
-The installer puts `claude` in `~/.local/bin`. If the next command says "command not found", add that folder to your PATH and open a new window:
+Then, in step 6, change `openai/` to `codex/` in the model names (for example `tailor: codex/gpt-6.2-sol@medium`), and in step 4 store where `codex` is. Two differences from the API:
 
-```bash
-echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc
-```
-
-Then check the install and sign in:
-
-```bash
-claude --version
-claude doctor                   # installation health; fix anything it flags
-claude auth login               # opens your browser; sign in with your Claude account
-claude auth status              # "authMethod" should be "claude.ai"
-```
-
-Don't add `--console` to the login: that signs in for API billing instead of your plan. If `claude auth status` shows `api_key`, Claude Code is using an API key, and these calls would bill the API instead of your plan.
-
-You don't need the Claude desktop app for any of this. jobagent calls the `claude` command directly.
+- **Your prompt:** Codex keeps its own agent instructions, so your tailoring prompt opens the task instead of replacing them.
+- **Predictability:** OpenAI recommends API keys for scripted use, so this is the less predictable route.
 
 ### 2.4 LaTeX, for your resume template
 
@@ -101,13 +103,13 @@ sudo tlmgr install titlesec marvosym enumitem fancyhdr fontawesome5 preprint bab
 
 ### 2.5 A local model for the high-volume steps (decide by memory)
 
-Three steps run on every posting or form, not just the ones you apply to: fit scoring, form-field mapping, and checking rewritten bullets. On a local model they cost nothing and use none of your plan. Choose by your Mac's memory:
+Three steps run on every posting or form, not just the ones you apply to: fit scoring, form-field mapping, and checking rewritten bullets. On a local model they cost nothing, and postings and form labels stay on your Mac. Choose by your Mac's memory:
 
 | Memory | Do this | Set in settings.yaml |
 | --- | --- | --- |
 | 48 GB or more | Ollama with Qwen4: `brew install ollama`, then `brew services start ollama`, then `ollama pull qwen4` (about 37 GB) | `score`, `map_fields`, `verify`: `ollama/qwen4` |
 | 24 to 32 GB | llama.cpp with Unsloth's smaller Qwen4 build: `brew install llama.cpp`, then leave this running in its own window: `llama-server -hf unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS -c 16384 --reasoning-budget 0` | leave them as `local/qwen4` (already set) |
-| 16 GB or less | No local model | `score`, `map_fields`, `verify`: `claude-code/haiku` |
+| 16 GB or less | No local model | `score`, `map_fields`, `verify`: `openai/gpt-6-luna@low` |
 
 Any of these can be swapped for **Magnitude** (magnitude.dev), a free desktop app that profiles your Mac, recommends models that fit it, and tunes them for your chip. Install it, then:
 
@@ -129,7 +131,7 @@ jobagent evaluate --model kev/default    # compare it with your current models f
 
 If it does at least as well (fewer false passes on claim checks matters most), set `map_fields` and/or `verify` to `kev/default`.
 
-With the last option, every posting that passes your filters costs a small request on your plan. Keep the filters in step 6 tight, so a few dozen postings reach scoring each day instead of hundreds.
+With the last option, each posting that passes your filters costs a small OpenAI request (GPT-6 Luna is $0.10 per million input tokens), and postings and form labels go to OpenAI; your personal values never do. Keep the filters in step 6 tight, so a few dozen postings reach scoring each day instead of hundreds.
 
 ## 3. Install jobagent
 
@@ -173,15 +175,22 @@ ls ~/job-search/config          # six files, listed below
 | `tailor_prompt.txt` | Your tailoring prompt, byte for byte |
 | `master_resume.yaml` | The same resume as YAML; only used if you switch to structured mode |
 | `answer_bank.yaml` | Answers to recurring application questions |
-| `settings.yaml` | Search, sources, models, policy; LaTeX mode and Claude Code tailoring already set |
+| `settings.yaml` | Search, sources, models, policy; LaTeX mode and GPT-6.2 Sol tailoring already set |
 
-Finally, tell the agent where `claude` is. Scheduled runs start with a short PATH and wouldn't find it otherwise.
+Finally, give the agent your OpenAI key. It lives in `~/job-search/.env`; the second command makes the file readable only by your account:
 
 ```bash
-echo "JOBAGENT_CLAUDE_BIN=$(which claude)" >> ~/job-search/.env
+echo 'OPENAI_API_KEY=sk-...your key...' >> ~/job-search/.env
+chmod 600 ~/job-search/.env
 ```
 
-You don't need an `ANTHROPIC_API_KEY` anywhere.
+With Codex (option B) instead, store where `codex` is. Scheduled runs start with a short PATH and wouldn't find it otherwise:
+
+```bash
+echo "JOBAGENT_CODEX_BIN=$(which codex)" >> ~/job-search/.env
+```
+
+You don't need an Anthropic key, Claude Code, or a Claude plan.
 
 ## 5. Fill in the rest of your profile and answers
 
@@ -202,7 +211,7 @@ Your name, email, phone, LinkedIn, GitHub, school, degree, minor, honors, GPA, g
 | `work_authorization.US.authorized` | `true` or `false` | Are you legally authorized to work in the US? |
 | `work_authorization.US.needs_sponsorship_now` | `true` or `false` | Do you need visa sponsorship to start? |
 | `work_authorization.US.needs_sponsorship_future` | `true` or `false` | Will you need it later (for example, after OPT)? |
-| `self_identification.*` | Keep `decline`, or choose from the values in each line's comment | Voluntary EEO questions. Never sent to Claude |
+| `self_identification.*` | Keep `decline`, or choose from the values in each line's comment | Voluntary EEO questions. Never sent to any model |
 | `consents.privacy_notice` | `true` or `false` | `true` lets the agent tick "I have read the privacy notice" and create Workday accounts. With null, every such box comes to you, and Workday sites can't be applied to automatically |
 | `consents.certify_accurate` | `true` or `false` | `true` lets it tick "I certify this information is accurate". Set it once you've reviewed enough applications to trust what it fills |
 | `consents.marketing_emails`, `sms_updates` | Keep `false` | Talent-community sign-ups and texts |
@@ -244,9 +253,9 @@ Open `~/job-search/config/settings.yaml`. Every option has a comment. These are 
 - **`sources.ats_watchlist`**: the companies the agent polls directly. See step 7 for how to find a company's token.
 - **`sources.github_lists`**: SimplifyJobs' New-Grad-Positions list is set up, which fits a 2027 graduate.
 - **`sources.hn_whos_hiring`**: `true` adds Hacker News' monthly "Who is hiring" thread.
-- **`models`**: `tailor` is `claude-code/opus@medium`. Set the other three according to step 2.5. To use less of your plan, `claude-code/sonnet@medium` tailors well for less.
-- **`resume.ats_target`**: 90, from your prompt. When a tailored resume scores below that, Claude is sent the posting's terms that your base resume contains, never ones it doesn't.
-- **`resume`**: LaTeX mode is on. With `web_research: true`, Claude Code searches the web about each company, as your prompt asks. That uses more of your plan, and `false` turns it off. `fix_rounds: 2` is how many times a layout or claim problem goes back to Claude before the job comes to you.
+- **`models`**: `tailor` is `openai/gpt-6.2-sol@medium`. Set the other three according to step 2.5. `@low` effort tailors for less; `@high` thinks longer on hard postings. With Codex, write `codex/` in place of `openai/`.
+- **`resume.ats_target`**: 90, from your prompt. When a tailored resume scores below that, the tailoring model is sent the posting's terms that your base resume contains, never ones it doesn't.
+- **`resume`**: LaTeX mode is on. With `web_research: true`, GPT-6.2 Sol searches the web about each company, as your prompt asks, which adds a small fee per search; `false` turns it off. `fix_rounds: 2` is how many times a layout or claim problem goes back to the model before the job comes to you.
 - **`policy`**: leave the defaults for now. Everything goes to your review queue until each site's adapter has earned trust: 5 approvals where you changed nothing.
 - **`notify.ntfy_topic`**: for alerts on your phone, install the ntfy app, subscribe to a hard-to-guess topic name, and put the same name here.
 
@@ -261,7 +270,7 @@ Open `~/job-search/config/settings.yaml`. Every option has a comment. These are 
 | Hacker News "Who is hiring" | Nothing | Public search API |
 | LinkedIn, Indeed, Glassdoor, Handshake, others | Their **alert emails** in your Gmail | The agent never logs in to these sites or crawls them. For LinkedIn and Indeed, it looks for the same job on the employer's own Greenhouse, Lever, or Ashby board and applies there. Jobs from other boards come to your queue with a tailored resume, for you to apply by hand |
 | Workday and other application sites | Nothing in advance | The agent creates one account per site with a generated password stored in your Keychain. It needs `consents.privacy_notice: true` to do this. For a site where you already have an account, run `jobagent login <url>` and sign in yourself once |
-| Claude | Your Claude Code sign-in (step 2.3) | No API key |
+| OpenAI | Your API key in `~/job-search/.env` (step 4), or your Codex sign-in | The one paid service |
 | Gmail (alert emails and verification codes) | An app password (below) | Stored in your Keychain |
 
 **Find a company's board token.** Open the company's careers page and click any job. The address tells you the system and the token:
@@ -304,15 +313,15 @@ It reads your config and checks each piece. On a ready setup you'll see lines li
 
 ```
   ok    configuration: /Users/you/job-search/config
-  ok    Claude Code: signed in (claude.ai)
-  ok    Claude Code request: claude-code/opus@medium
+  ok    OpenAI API key
+  ok    OpenAI request: openai/gpt-6.2-sol@medium
   ok    local model server: http://localhost:8080/v1/models
   ok    LaTeX resume: compiles with pdflatex (2 pages; fine for a master, and each tailored version must fit on one)
   ok    IMAP password in keychain
   ok    Playwright Chromium
 ```
 
-The "Claude Code request" line sends one tiny test request through your plan. Work through every `FIX` line; each one says what to do. `note` lines remind you which questions will always come to you because their answers are still null.
+The "OpenAI request" line sends one tiny test request, which costs a fraction of a cent. Work through every `FIX` line; each one says what to do. `note` lines remind you which questions will always come to you because their answers are still null.
 
 ## 9. First runs, with you watching
 
@@ -352,7 +361,7 @@ Review the first few dozen tailored resumes closely, since a subtle embellishmen
 
 ## 10. Schedule it
 
-On a Mac, use a LaunchAgent rather than cron. A LaunchAgent runs in your logged-in session, so it can reach your Keychain (where Claude Code, Gmail, and site passwords live) and open the browser window, and it catches up after the Mac wakes from sleep. Runs only apply during `policy.active_hours` (9:00 to 21:00), when you're around for a CAPTCHA.
+On a Mac, use a LaunchAgent rather than cron. A LaunchAgent runs in your logged-in session, so it can reach your Keychain (where your Gmail and site passwords live) and open the browser window, and it catches up after the Mac wakes from sleep. Runs only apply during `policy.active_hours` (9:00 to 21:00), when you're around for a CAPTCHA.
 
 Paste this whole block into Terminal. It runs at 10:00, 14:00, and 18:00, with up to 10 applications each time.
 
@@ -372,7 +381,6 @@ cat > ~/Library/LaunchAgents/com.jobagent.run.plist << EOF
   <key>EnvironmentVariables</key>
   <dict>
     <key>JOBAGENT_HOME</key><string>$HOME/job-search</string>
-    <key>JOBAGENT_CLAUDE_BIN</key><string>$(which claude)</string>
     <key>PATH</key><string>$HOME/.local/bin:/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
   </dict>
   <key>StartCalendarInterval</key>
@@ -399,31 +407,40 @@ launchctl bootout gui/$(id -u)/com.jobagent.run            # turn the schedule o
 
 If you used llama-server in step 2.5, it has to be running at those times. Either start it when you log in, or switch those three steps to Ollama, which runs as a background service.
 
-## 11. How the Claude Code path works, and your plan's limits
+## 11. How the OpenAI connection works, and what it costs
 
-Steps whose model starts with `claude-code/` don't call the API. Each request runs `claude -p` in a new, empty temporary folder:
+Steps whose model starts with `openai/` go to OpenAI's Responses API with your key:
 
-- **Prompt:** your system prompt replaces Claude Code's entire default prompt. For tailoring, that's `tailor_prompt.txt`, word for word.
-- **Tools:** none, except web search when `resume.web_research` is on.
-- **Isolation:** no MCP servers, and the session isn't saved to disk.
-- **Your details:** your name, email, phone, and profile links are replaced with placeholders before anything is sent, and put back on your Mac. The rest of your resume, including education, is sent so Claude can tailor it.
-- **Fix rounds:** layout and claim problems go back with the conversation so far as one prompt.
+- **Your prompt:** sent as the model's instructions, word for word.
+- **Structured steps:** scoring, mapping, and checking, if you put them on OpenAI, use strict JSON Schema output, so replies always have the fields the agent expects.
+- **Web search:** with `resume.web_research` on, tailoring can use OpenAI's web search tool to research the company.
+- **Storage:** requests are sent with storage off, so OpenAI doesn't keep the responses for later retrieval. API data isn't used for training by default.
+- **Your details:** your name, email, phone, and profile links are replaced with placeholders before anything is sent, and put back on your Mac. The rest of your resume, including education, is sent so the model can tailor it.
+- **Effort:** `@medium` is the reasoning effort. `@low` is cheaper and faster; `@high`, `@xhigh`, and `@max` think longer and cost more.
 
-A request, especially with web research, can take a minute or two.
+**What it costs.** GPT-6.2 Sol is $2 per million input tokens and $10 per million output tokens, and its reasoning counts as output.
+- **Per application:** my rough estimate in LaTeX mode is 10 to 25 cents at medium effort, plus a small fee per web search, and more when fix rounds run.
+- **Caching:** OpenAI bills a cache write each time it caches a prompt, so the base resume you resend with every posting saves less than the cached-input price suggests.
 
-The usage counts against your plan's limits, the same ones your Claude chats use. When Claude Code reports that a limit is reached, the run stops at once and notifies you. Nothing is lost: unscored postings and unfinished jobs wait for the next run.
+Check your usage at platform.openai.com after the first few runs.
 
-If you hit the limit often, these change usage the most:
+**When something stops it.**
+- **Out of credit:** the run stops at once and notifies you. Nothing is lost; the next run continues once you add credit.
+- **Busy moments** (rate limits, brief outages) are retried a few times automatically.
 
+**With Codex** (`codex/` models), each request runs `codex exec` in a new, empty temporary folder:
+- **Isolation:** a read-only sandbox and no saved session.
+- **Your prompt:** opens the task, since Codex keeps its own instructions.
+- **Limits:** usage counts against your ChatGPT plan, and when Codex reports a usage limit, the run stops and notifies you the same way.
+
+**To spend less**, these change cost the most:
 - `resume.web_research: false`
-- `claude-code/sonnet@medium` for tailoring
+- `@low` effort for tailoring
 - `resume.fix_rounds: 1`
 - a lower `--limit` in the schedule
-- a local model, not Claude, for scoring, mapping, and checking
+- a local model, not OpenAI, for scoring, mapping, and checking
 
-Anthropic says the advertised plan limits assume ordinary, individual use, so keep daily volume in proportion. It has also said `claude -p` will eventually default to a mode that ignores your plan sign-in. If an update to Claude Code stops these calls from working, look for a jobagent update before anything else. `jobagent doctor` will show the failure.
-
-The optional browser agent, for sites without an adapter, is the one part that still needs an API key; it's off by default.
+The optional browser agent, for sites without an adapter, uses Claude's browser tool, so it would need an Anthropic API key. It's off by default, and nothing else in the agent needs Anthropic.
 
 ## 12. File structure
 
@@ -434,7 +451,7 @@ job-agent/
 ├── README.md                    overview, commands, configuration, models, privacy, limitations
 ├── pyproject.toml               packaging, dependencies, the jobagent command, pytest and ruff settings
 ├── requirements.txt             the same runtime dependencies, for pip install -r
-├── .env.example                 optional settings: claude path, home folder, local servers, API key
+├── .env.example                 optional settings: OpenAI key, codex path, home folder, local servers
 ├── .gitignore                   keeps config/, data/, and .env out of git
 ├── docs/
 │   ├── SETUP.md                 this guide
@@ -447,8 +464,9 @@ job-agent/
 │   ├── cli.py                   the jobagent command: init, doctor, discover, run, apply, review, login, status
 │   ├── config.py                home-folder layout, settings validation, loading your files
 │   ├── control.py               one run at a time, pausing, and the last run's summary
-│   ├── doctor.py                setup checks: models, Claude Code sign-in, LaTeX, IMAP, browser
-│   ├── llm.py                   every model call: Claude Code (claude -p), Claude API, Ollama, llama-server
+│   ├── doctor.py                setup checks: models, OpenAI key or Codex sign-in, LaTeX, IMAP, browser
+│   ├── llm.py                   every model call, routed by provider: OpenAI, Claude, and local servers
+│   ├── openai_models.py         OpenAI: the Responses API with a key, or the Codex CLI with a ChatGPT plan
 │   ├── discovery.py             job feeds, GitHub lists, alert emails, Hacker News; dedupe and board detection
 │   ├── matching.py              title, location, and age filters, and the fit score
 │   ├── latex_tailor.py          LaTeX mode: your prompt and .tex, pdflatex, layout and claim checks
@@ -496,16 +514,16 @@ job-agent/
     ├── conftest.py              shared fixtures
     ├── helpers.py               stand-in sites and models
     ├── fixtures/                imitation Greenhouse and Workday pages, an agent form, a LaTeX resume
-    └── test_*.py                21 files: ats, claude_code, cli, codes, config, decisions, discovery,
+    └── test_*.py                22 files: ats, claude_code, cli, codes, config, decisions, discovery,
                                  executor, flow, forms, gating, history, latex, learning, llm, matching,
-                                 review, tailor, tracking, voice, voice_server
+                                 openai, review, tailor, tracking, voice, voice_server
 ```
 
 ### Your home folder (`~/job-search`)
 
 ```
 job-search/
-├── .env                         JOBAGENT_CLAUDE_BIN (step 4); nothing secret
+├── .env                         OPENAI_API_KEY (step 4); readable only by your account
 ├── config/                      yours; never committed anywhere
 │   ├── profile.yaml
 │   ├── master_resume.tex
@@ -529,17 +547,19 @@ job-search/
     └── logs/agent.log           what each run did
 ```
 
-Passwords never sit in these folders. They're in your macOS Keychain, under names starting with `jobagent:`: the Gmail app password and each site's account password. Claude Code keeps its own sign-in.
+Site passwords never sit in these folders. They're in your macOS Keychain, under names starting with `jobagent:`: the Gmail app password and each site's account password. The one secret in `.env` is your OpenAI key, and `chmod 600` keeps that file private to your account. Codex, if you use it, keeps its own sign-in.
 
 ## 13. Troubleshooting
 
 | Symptom | Fix |
 | --- | --- |
 | `jobagent: command not found` | `source ~/job-agent/.venv/bin/activate` |
-| `claude: command not found` | Add `~/.local/bin` to PATH (step 2.3), then open a new window |
-| doctor: "Claude Code sign-in" | `claude auth login`, then `claude auth status` |
-| doctor: "Claude Code request" fails | Run `claude -p "say hi"` yourself to see Claude Code's own error. Update with `claude update` |
-| Runs stop with "Claude plan limit reached" | Normal at your plan's limit; the next run continues. See step 11 to use less |
+| doctor: "OpenAI API key" | Put `OPENAI_API_KEY=sk-...` in `~/job-search/.env` (step 4) |
+| doctor: "OpenAI request" says the key was rejected | Create a new key at platform.openai.com and replace it in `.env` |
+| doctor: "OpenAI request" says the model isn't available | Check which models your OpenAI account can use, or set another model id |
+| `codex: command not found` | `npm install --global @openai/codex` (needs Node: `brew install node`), then open a new window |
+| doctor: "Codex sign-in" | `codex login`, then `codex login status` |
+| Runs stop with "Usage limit reached" | Your OpenAI credit ran out (add credit), or Codex hit your plan's limit; the next run continues. See step 11 to use less |
 | doctor: `pdflatex isn't installed` | Open a new Terminal window after installing MacTeX; the tools are in `/Library/TeX/texbin` |
 | doctor: "File `x.sty' not found" | `sudo tlmgr install x` |
 | doctor: IMAP password | Repeat step 7, parts 2 and 3. A changed Google password cancels app passwords |
@@ -553,7 +573,7 @@ Passwords never sit in these folders. They're in your macOS Keychain, under name
 | doctor: "decision model isn't answering" | Start it: `llama serve -hf ggml-org/Kev-4B-GGUF`, or set `KEV_URL` to where it runs |
 | doctor: "Magnitude not reachable" | Open the Magnitude app, or run `magnitude serve` |
 | doctor: "didn't return valid JSON for a schema" | That model or server ignores JSON schemas; pick another (`jobagent doctor` tests each local one) |
-| The voice window is slow to answer | Each request starts `claude -p`, which takes a few seconds. If you run the local model, set `voice.model: local/qwen4` (or `ollama/qwen4`) |
+| The voice window is slow to answer | Each request is a round trip to OpenAI. If you run the local model, set `voice.model: local/qwen4` (or `ollama/qwen4`), which also keeps what you say on your Mac |
 | A form question keeps coming back | Answer it in the review screen with "Remember this answer" ticked. If it names the employer, choose "every company" |
 | The agent wants a job you already applied to | `jobagent applied <url>`; for many, the CSV import in step 9 |
 
@@ -615,7 +635,7 @@ What stays on your Mac and what doesn't:
 
 - **Your speech** never leaves your Mac to be transcribed.
 - **Your answers to application questions** are handled on your Mac and never sent to any model.
-- **Everything else you say** goes to `voice.model`, which is Claude Haiku through Claude Code by default, with a summary of the agent's state: company and job names, and counts, but none of your personal details.
+- **Everything else you say** goes to `voice.model`, which is OpenAI's GPT-6 Luna by default, with a summary of the agent's state: company and job names, and counts, but none of your personal details.
 
 What it won't do:
 
@@ -644,7 +664,6 @@ cat > ~/Library/LaunchAgents/com.jobagent.voice.plist << EOF
   <key>EnvironmentVariables</key>
   <dict>
     <key>JOBAGENT_HOME</key><string>$HOME/job-search</string>
-    <key>JOBAGENT_CLAUDE_BIN</key><string>$(which claude)</string>
     <key>PATH</key><string>$HOME/.local/bin:/Library/TeX/texbin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
   </dict>
   <key>RunAtLoad</key><true/>

@@ -161,7 +161,7 @@ class Assistant:
             intent = llm.structured(self.s["voice"]["model"], RULES, prompt, Intent, max_tokens=600)
         except llm.PlanLimitReached:
             return Intent(action="answer", company="", title="", limit=0, days=0,
-                          say="Your Claude plan's usage limit is reached, so for now I can only do status, "
+                          say="Your plan's usage limit or API credit is reached, so for now I can only do status, "
                               "what's waiting, and help.")
         except Exception as e:                    # an unreachable model shouldn't crash the window
             log.warning("voice model: %s", e)
@@ -460,7 +460,7 @@ class Assistant:
             except control.RunInProgress:
                 message = "Another run is already going, probably the scheduled one. Try again when it finishes."
             except llm.PlanLimitReached:
-                message = "I stopped because your Claude plan's usage limit is reached. The rest waits for later."
+                message = "I stopped because your plan's usage limit or API credit is reached. The rest waits for later."
             except Exception as e:
                 log.exception("voice task: %s", name)
                 message = f"Something went wrong while {name}: {e}"

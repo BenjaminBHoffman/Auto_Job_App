@@ -1,6 +1,6 @@
 # profile.yaml: facts about you. Fill it in; `jobagent doctor` tells you what still matters.
 #
-# These values are typed into forms on your laptop. Claude only ever sees the NAMES of these fields
+# These values are typed into forms on your laptop. Cloud models only ever see the NAMES of these fields
 # (for example "contact.phone"), never the values. Anything left null means "ask me": the agent never guesses.
 
 identity:
@@ -44,7 +44,7 @@ work_authorization:
     needs_sponsorship_now: null      # true / false
     needs_sponsorship_future: null   # true / false
 
-# Voluntary self-identification. Used only when a form asks, and never sent to Claude.
+# Voluntary self-identification. Used only when a form asks, and never sent to any model.
 # "decline" picks the form's "I don't wish to answer" option.
 self_identification:
   gender: decline               # male | female | non_binary | decline
