@@ -1,0 +1,60 @@
+% A small base resume in the same style as the Jake Gutierrez template, using only packages every TeX install has.
+\documentclass[letterpaper,11pt]{article}
+\usepackage[empty]{fullpage}
+\usepackage{enumitem}
+\usepackage[hidelinks]{hyperref}
+\input{glyphtounicode}
+\pdfgentounicode=1
+\raggedright
+\setlength{\tabcolsep}{0in}
+\newcommand{\resumeItem}[1]{\item\small{{#1 \vspace{-2pt}}}}
+\newcommand{\resumeSubheading}[4]{
+  \vspace{-2pt}\item
+    \begin{tabular*}{0.97\textwidth}[t]{l@{\extracolsep{\fill}}r}
+      \textbf{#1} & #2 \\
+      \textit{\small#3} & \textit{\small #4} \\
+    \end{tabular*}\vspace{-7pt}
+}
+\newcommand{\resumeProjectHeading}[2]{
+    \item
+    \begin{tabular*}{0.97\textwidth}{l@{\extracolsep{\fill}}r}
+      \small#1 & #2 \\
+    \end{tabular*}\vspace{-7pt}
+}
+\newcommand{\resumeSubHeadingListStart}{\begin{itemize}[leftmargin=0.15in, label={}]}
+\newcommand{\resumeSubHeadingListEnd}{\end{itemize}}
+\newcommand{\resumeItemListStart}{\begin{itemize}}
+\newcommand{\resumeItemListEnd}{\end{itemize}\vspace{-5pt}}
+\begin{document}
+\begin{center}
+    \textbf{\Huge Ada Lovelace} \\ \vspace{3pt}
+    \small 555-201-0147 $|$ \href{mailto:ada@example.com}{ada@example.com} $|$
+    \href{https://github.com/ada-example}{github.com/ada-example}
+\end{center}
+\section{Experience}
+  \resumeSubHeadingListStart
+    \resumeSubheading
+      {Software Engineer Intern - Payments}{May 2026 -- Present}
+      {Example Bank}{Richmond, VA}
+      \resumeItemListStart
+        \resumeItem{Built a fraud-alert service in Python that cut review time by 35\% for 4 analyst teams.}
+        \resumeItem{Delivered 12 user stories over 3 sprints in Jira.}
+      \resumeItemListEnd
+  \resumeSubHeadingListEnd
+\section{Projects}
+    \resumeSubHeadingListStart
+      \resumeProjectHeading
+          {\textbf{Trail Tracker} $|$ \emph{Python, Flask, PostgreSQL}}{March 2025 -- April 2025}
+            % Possible Substitutions: Terraform, REST APIs, Docker
+          \resumeItemListStart
+            \resumeItem{Built a hiking log web app with Flask and PostgreSQL used by 40 club members.}
+          \resumeItemListEnd
+    \resumeSubHeadingListEnd
+\section{Technical Skills}
+ \begin{itemize}[leftmargin=0.15in, label={}]
+    \small{\item{
+     \textbf{Languages}{: Python, SQL, Java} \\
+     % Possible Substitutions: Go, C++
+    }}
+ \end{itemize}
+\end{document}

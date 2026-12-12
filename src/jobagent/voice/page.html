@@ -1,0 +1,270 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="jobagent-token" content="{{TOKEN}}">
+<title>Job Agent</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg">
+<style>
+  :root {
+    --bg: #f6f7f9; --panel: #ffffff; --text: #1d2733; --muted: #5d6b7a; --accent: #1f5f8b;
+    --you: #e2edf6; --agent: #ffffff; --border: #dde3ea; --listen: #c0392b; --think: #b7791f; --speak: #2f855a;
+    --error: #b3261e; color-scheme: light;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14181d; --panel: #1b2128; --text: #e6edf3; --muted: #9aa7b4; --accent: #5aa9e6;
+      --you: #22384b; --agent: #1b2128; --border: #2c343d; --error: #f2b8b5; color-scheme: dark;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100vh; display: flex; flex-direction: column; background: var(--bg); color: var(--text);
+    font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  header { padding: 14px 16px 8px; display: flex; align-items: baseline; gap: 10px; }
+  header h1 { font-size: 16px; margin: 0; flex: 1; }
+  #mode { font-size: 12px; color: var(--muted); }
+  #log { flex: 1; overflow-y: auto; padding: 6px 16px 12px; display: flex; flex-direction: column; gap: 8px; }
+  .msg { max-width: 88%; padding: 8px 12px; border-radius: 14px; white-space: pre-wrap; }
+  .you { align-self: flex-end; background: var(--you); }
+  .agent { align-self: flex-start; background: var(--agent); border: 1px solid var(--border); }
+  .note, .error { align-self: center; font-size: 12px; color: var(--muted); }
+  .error { color: var(--error); }
+  #quick { display: flex; gap: 8px; justify-content: center; padding: 0 16px 10px; }
+  #quick:empty { display: none; }
+  #quick button {
+    padding: 6px 16px; border-radius: 999px; border: 1px solid var(--border); background: var(--panel);
+    color: var(--text); font: inherit; cursor: pointer;
+  }
+  #controls {
+    padding: 14px 16px 16px; display: flex; flex-direction: column; align-items: center; gap: 10px;
+    border-top: 1px solid var(--border); background: var(--panel);
+  }
+  #mic {
+    width: 76px; height: 76px; border-radius: 50%; border: none; background: var(--accent); color: #fff;
+    cursor: pointer; display: grid; place-items: center; transition: transform .15s, background .15s;
+  }
+  #mic svg { width: 34px; height: 34px; }
+  #mic.listening { background: var(--listen); transform: scale(1.06); box-shadow: 0 0 0 8px rgba(192, 57, 43, .18); }
+  #mic.thinking { background: var(--think); }
+  #mic.speaking { background: var(--speak); }
+  #hint { font-size: 12px; color: var(--muted); text-align: center; }
+  form { display: flex; gap: 8px; width: 100%; }
+  #text {
+    flex: 1; padding: 9px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--bg);
+    color: var(--text); font: inherit;
+  }
+  form button { padding: 9px 14px; border-radius: 10px; border: none; background: var(--accent); color: #fff;
+                font: inherit; cursor: pointer; }
+</style>
+</head>
+<body>
+<header><h1>Job Agent</h1><span id="mode">Ready</span></header>
+<main id="log" aria-live="polite"></main>
+<div id="quick"></div>
+<section id="controls">
+  <button id="mic" type="button" aria-label="Talk">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+      <rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>
+    </svg>
+  </button>
+  <div id="hint">Click or press Space, then talk. It stops when you pause.</div>
+  <form id="typed"><input id="text" placeholder="Or type here" autocomplete="off"><button>Send</button></form>
+</section>
+<script type="application/json" id="settings">{{SETTINGS}}</script>
+<script>
+const TOKEN = document.querySelector('meta[name="jobagent-token"]').content;
+const SETTINGS = JSON.parse(document.getElementById('settings').textContent);
+const log = document.getElementById('log'), mic = document.getElementById('mic');
+const modeLabel = document.getElementById('mode'), quick = document.getElementById('quick');
+const input = document.getElementById('text'), hint = document.getElementById('hint');
+const LABELS = {idle: 'Ready', listening: 'Listening…', thinking: 'Thinking…', speaking: 'Speaking…'};
+let lastEvent = 0, busy = '', listening = false, nothingHeard = false;
+let recorder = null, stream = null, audioCtx = null, chunks = [];
+
+function setMode(mode) {
+  mic.className = mode === 'idle' ? '' : mode;
+  modeLabel.textContent = mode === 'idle' && busy ? `Working: ${busy}` : LABELS[mode];
+}
+
+function add(kind, text) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + kind;
+  div.textContent = text;
+  log.appendChild(div);
+  log.scrollTop = log.scrollHeight;
+}
+
+function speaking() { return 'speechSynthesis' in window && speechSynthesis.speaking; }
+function hush() { if ('speechSynthesis' in window) speechSynthesis.cancel(); }
+
+function speak(text) {
+  if (!SETTINGS.speak || !('speechSynthesis' in window)) return;
+  try {
+    const utterance = new SpeechSynthesisUtterance(text);
+    const voice = speechSynthesis.getVoices().find(v => v.name === SETTINGS.voiceName);
+    if (voice) utterance.voice = voice;
+    utterance.onstart = () => setMode('speaking');
+    utterance.onend = () => { if (!speaking() && !listening) setMode('idle'); };
+    speechSynthesis.speak(utterance);
+  } catch (e) { /* no voices available: the text is still shown */ }
+}
+
+function updateState(state) {
+  if (!state) return;
+  busy = state.busy || '';
+  quick.replaceChildren();
+  const buttons = state.confirming ? ['Yes', 'No'] : state.answering ? ['Skip', 'Undo', 'Stop'] : [];
+  for (const label of buttons) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.textContent = label;
+    button.onclick = () => send(label.toLowerCase());
+    quick.appendChild(button);
+  }
+  if (state.speech === 'missing') hint.textContent = "Speech recognition isn't installed yet, so type instead (SETUP.md step 14).";
+  if (!listening && !speaking() && mic.className !== 'thinking') setMode('idle');
+}
+
+async function api(path, options = {}) {
+  options.headers = Object.assign({'X-Jobagent-Token': TOKEN}, options.headers || {});
+  const response = await fetch(path, options);
+  const data = await response.json().catch(() => ({error: 'unexpected response'}));
+  if (!response.ok) throw new Error(data.error || response.statusText);
+  return data;
+}
+
+function show(data) {
+  if (data.heard) add('you', data.heard);
+  for (const reply of data.replies || []) { add('agent', reply); speak(reply); }
+  updateState(data.state);
+}
+
+async function send(text) {
+  text = text.trim();
+  if (!text) return;
+  hush();
+  add('you', text);
+  setMode('thinking');
+  try {
+    show(await api('/api/say', {method: 'POST', headers: {'Content-Type': 'application/json'},
+                                body: JSON.stringify({text})}));
+  } catch (e) { add('error', e.message); }
+  finally { if (!speaking()) setMode('idle'); }
+}
+
+async function listen() {
+  hush();
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio: {echoCancellation: true, noiseSuppression: true}});
+  } catch (e) {
+    add('error', `The microphone isn't available (${e.message}). You can type instead.`);
+    return;
+  }
+  const type = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus']
+    .find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+  recorder = new MediaRecorder(stream, type ? {mimeType: type} : undefined);
+  chunks = [];
+  nothingHeard = false;
+  recorder.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  recorder.onstop = upload;
+  recorder.start(250);
+  listening = true;
+  setMode('listening');
+  watchForPause();
+}
+
+// Ends the recording after you stop talking: a short calibration to learn the room's noise, then 1.2 s of quiet.
+function watchForPause() {
+  audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const analyser = audioCtx.createAnalyser();
+  analyser.fftSize = 1024;
+  audioCtx.createMediaStreamSource(stream).connect(analyser);
+  const buffer = new Float32Array(analyser.fftSize), start = performance.now(), calibration = [];
+  let noise = null, spoke = false, quietSince = null;
+  const tick = () => {
+    if (!listening) return;
+    analyser.getFloatTimeDomainData(buffer);
+    let sum = 0;
+    for (const x of buffer) sum += x * x;
+    const level = Math.sqrt(sum / buffer.length), now = performance.now(), elapsed = now - start;
+    if (elapsed < 300) calibration.push(level);
+    else {
+      if (noise === null) {
+        calibration.sort((a, b) => a - b);
+        noise = Math.max(calibration[Math.floor(calibration.length / 2)] || 0, 0.002);
+      }
+      if (level > Math.max(noise * 3, 0.015)) { spoke = true; quietSince = null; }
+      else if (spoke && quietSince === null) quietSince = now;
+      if (spoke && quietSince !== null && now - quietSince > 1200) return stop(false);
+      if (!spoke && elapsed > 7000) return stop(true);
+      if (elapsed > 30000) return stop(false);
+    }
+    setTimeout(tick, 50);
+  };
+  tick();
+}
+
+function stop(silent) {
+  if (!listening) return;
+  listening = false;
+  nothingHeard = silent;
+  try { recorder.stop(); } catch (e) { /* already stopped */ }
+  stream.getTracks().forEach(track => track.stop());
+  if (audioCtx) audioCtx.close();
+  setMode(silent ? 'idle' : 'thinking');
+}
+
+async function upload() {
+  if (nothingHeard || !chunks.length) {
+    if (nothingHeard) add('note', "I didn't hear anything.");
+    setMode('idle');
+    return;
+  }
+  const blob = new Blob(chunks, {type: (recorder && recorder.mimeType) || 'audio/webm'});
+  try {
+    show(await api('/api/audio', {method: 'POST', headers: {'Content-Type': blob.type || 'audio/webm'}, body: blob}));
+  } catch (e) { add('error', e.message); }
+  finally { if (!speaking()) setMode('idle'); }
+}
+
+function toggle() { if (listening) stop(false); else listen(); }
+
+async function poll() {
+  try {
+    const data = await api('/api/events?after=' + lastEvent);
+    for (const event of data.events) { lastEvent = event.id; add('agent', event.text); speak(event.text); }
+    updateState(data.state);
+  } catch (e) { /* the server may be restarting; try again shortly */ }
+  setTimeout(poll, 2000);
+}
+
+async function start() {
+  try {
+    const data = await api('/api/events?after=0');        // don't replay messages from before this window opened
+    lastEvent = data.events.length ? data.events[data.events.length - 1].id : 0;
+    updateState(data.state);
+  } catch (e) { add('error', e.message); }
+  setTimeout(poll, 2000);
+}
+
+mic.addEventListener('click', () => { mic.blur(); toggle(); });
+document.getElementById('typed').addEventListener('submit', e => {
+  e.preventDefault();
+  const text = input.value;
+  input.value = '';
+  send(text);
+});
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') { hush(); if (listening) stop(true); }
+  if (e.code === 'Space' && document.activeElement !== input) { e.preventDefault(); toggle(); }
+});
+add('agent', `Hi${SETTINGS.name ? ' ' + SETTINGS.name : ''}! Click the microphone or press Space and tell me ` +
+             "what you'd like. Say help for ideas.");
+start();
+</script>
+</body>
+</html>

@@ -1,0 +1,20 @@
+<!doctype html>
+<html><head><title>Apply at Initrode</title></head>
+<body>
+<h1>Apply to Initrode</h1>
+<form onsubmit="event.preventDefault(); document.body.dataset.submitted = 'yes';">
+  <label for="email">Email address</label>
+  <input id="email" type="email" required oninput="document.getElementById('echo').textContent = this.value">
+  <p>You entered: <span id="echo"></span></p>
+  <label for="gender">Gender</label>
+  <select id="gender"><option>Choose one</option><option>Male</option><option>Female</option>
+    <option>Decline to self-identify</option></select>
+  <fieldset><legend>Authorized to work in the US?</legend>
+    <label><input type="radio" name="auth" value="y"> Yes</label>
+    <label><input type="radio" name="auth" value="n"> No</label>
+  </fieldset>
+  <label><input id="terms" type="checkbox"> I agree to the terms</label>
+  <label for="cv">Resume</label><input id="cv" type="file">
+  <button type="submit">Submit application</button>
+</form>
+</body></html>

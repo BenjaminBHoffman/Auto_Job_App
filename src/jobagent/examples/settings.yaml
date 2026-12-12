@@ -1,0 +1,114 @@
+# settings.yaml: what to look for, where, which models do what, and when the agent may act alone.
+
+search:
+  titles_include: ["software engineer", "backend engineer", "platform engineer"]
+  titles_exclude: ["staff", "principal", "manager", "director", "intern"]   # whole words: "intern" keeps "Internal Tools"
+  locations: ["remote", "new york", "austin"]   # substring match against the posting's locations
+  max_age_days: 14
+  exclude_companies: []
+
+sources:
+  # Public Greenhouse / Lever / Ashby boards; token is the slug in the board's URL. Boards that other sources link
+  # to are added to data/watchlist.json automatically, so coverage grows on its own.
+  ats_watchlist:
+    - {ats: greenhouse, token: examplecorp, name: Example Corp}
+    - {ats: lever, token: examplestartup, name: Example Startup}
+    - {ats: ashby, token: exampleai, name: Example AI}
+
+  github_lists:
+    - {repo: SimplifyJobs/New-Grad-Positions, branch: dev, path: .github/scripts/listings.json}
+
+  # LinkedIn / Indeed / Glassdoor / niche-board alert emails. Make a Gmail filter that labels them, create an app
+  # password, and store it with:   keyring set jobagent:imap you@gmail.com
+  # Delete this block if you don't want alert emails read.
+  email_alerts:
+    imap_host: imap.gmail.com
+    user: you@gmail.com
+    mailbox: Job Alerts
+
+  hn_whos_hiring: false
+
+  # Applications you made yourself, found in your inbox ("thanks for applying", "your application to", rejections),
+  # are recorded so the agent never applies to them again. Uses the email_alerts login; reads only, moves nothing.
+  confirmation_emails: true
+  confirmation_mailbox: INBOX
+  confirmation_lookback_days: 60  # how far back the first scan reads
+
+# Clearing emailed and texted verification steps without you. See src/jobagent/codes.py for the guardrails.
+verification:
+  sources: [imap]                # add webmail (a Gmail tab: `jobagent login https://mail.google.com`) and sms (macOS)
+  wait_seconds: 120              # then the agent pings you, exactly as for a CAPTCHA
+  imap_mailbox: INBOX            # uses the email_alerts login and its keychain password
+
+# Each step runs on Claude (a model id, optionally with @low|medium|high|xhigh|max effort) or on a local model:
+# "ollama/<model>" for Ollama, or "local/<model>" for an OpenAI-compatible server such as llama.cpp's llama-server.
+# No local model server? Use claude-haiku-5-5 for the first three.
+# Decision models (kev/<model>, served by `llama serve -hf ggml-org/Kev-4B-GGUF`) can run map_fields and verify:
+# calibrated pick-one and yes-or-no answers in milliseconds. Compare first: jobagent evaluate --model kev/default
+# Magnitude (magnitude/<model id>) runs local models tuned to your Mac and recommends what fits (SETUP.md step 2.5).
+# No API key? "claude-code/<model>" (for example claude-code/opus@medium) runs a step through the Claude Code CLI
+# signed in with your Claude plan, against your plan's usage limits. Read the README section on it first.
+models:
+  score: local/qwen4             # fit scoring; pulling postings out of emails and HN threads
+  map_fields: local/qwen4        # mapping form fields to your data sources
+  verify: local/qwen4            # checking each rewritten bullet against its sources
+  tailor: claude-opus-5-5@medium # tailoring and drafted answers, the only paid step; covered by Max's API credit.
+                                 # Paying out of pocket? claude-sonnet-5-5@medium costs half as much.
+
+# What "confident" means. See src/jobagent/gating.py.
+policy:
+  fit_auto: 80                   # at or above: may auto-submit
+  fit_review: 60                 # 60-79 goes to your queue; below 60 is skipped
+  max_auto_per_day: 15
+  max_per_company_30d: 2
+  trusted_adapters: []           # start by reviewing everything; add greenhouse, lever, ashby once you trust them
+  trust_after_clean_reviews: 5   # any adapter earns auto-submit after N approvals where you changed nothing
+  auto_free_text: false          # let drafted answers ("Why this company?") go out without review
+  always_ask: [government_id, date_of_birth, background_check, references, assessment, other_sensitive]
+  active_hours: ["09:00", "21:00"]   # unattended runs only apply while you're around for CAPTCHAs
+
+browser:
+  channel: null                  # "chrome" uses your installed Google Chrome, which some sign-ins prefer
+  headless: false                # keep the window visible so you can step in
+  slow_mo_ms: 0
+
+# The fallback for sites with no adapter. Only runs with `--attended`, in a fresh browser with no logins, and never
+# submits: you confirm in the terminal.
+browser_agent:
+  enabled: false
+  model: claude-sonnet-5-5@medium
+  max_turns: 40
+
+notify:
+  desktop: true
+  ntfy_topic: null               # set a private topic name to get pinged on your phone through ntfy.sh
+
+# How resumes are tailored.
+#   structured  The built-in flow: Claude picks and rewords bullets from master_resume.yaml, every bullet cites the
+#               lines it came from, and templates/resume.html renders the PDF. Needs nothing else installed.
+#   latex       Your own LaTeX resume (config/master_resume.tex) and your own prompt (config/tailor_prompt.txt,
+#               used word for word). Replies are compiled with pdflatex and checked for layout and for anything
+#               your base resume doesn't support. Needs TeX Live, MacTeX, or MiKTeX.
+resume:
+  format: structured
+  latex_master: master_resume.tex
+  prompt_file: tailor_prompt.txt
+  engine: pdflatex              # or latexmk
+  web_research: true            # let Claude search the web about the company (about 1 cent per search)
+  web_searches: 5               # most searches per resume
+  fix_rounds: 2                 # times layout or claim problems go back to Claude before the job comes to you
+  ats_target: 0             # 0: just report the ATS keyword score; 1-100: send Claude the missing terms your
+                                # base resume supports until the score reaches this (your prompt asks for 90)
+
+# Talk to the agent: `jobagent voice` opens a small window with a microphone (SETUP.md step 14).
+# Speech is transcribed on your Mac; replies are spoken with your Mac's voices.
+voice:
+  enabled: false
+  model: claude-code/haiku       # understands what you say; local/qwen4 keeps it on your Mac
+  speech_engine: auto            # auto: Parakeet on Apple Silicon (faster; needs ffmpeg), else Whisper
+  parakeet_model: mlx-community/parakeet-tdt-0.6b-v3
+  speech_model: base.en          # Whisper model for transcription: tiny.en, base.en, small.en (slower, more accurate)
+  port: 8765
+  speak_replies: true
+  voice_name: ""                 # a macOS voice such as "Samantha" (System Settings > Accessibility > Spoken Content)
+  confirm_runs: true             # say yes before anything that can submit applications
