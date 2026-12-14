@@ -1,0 +1,189 @@
+"""The speech engines (FR-A2, FR-A3, FR-A7, NFR-4.4): real ffmpeg, and stand-ins for the MLX and ONNX libraries."""
+
+from __future__ import annotations
+
+import io
+import math
+import struct
+import subprocess
+import sys
+import types
+import wave
+from pathlib import Path
+from typing import Any
+from unittest import mock
+
+import numpy as np
+
+from assistant.voice import speech, tts, wakeword
+from assistant.voice.speech import ParakeetTranscriber, SpeechError, WhisperTranscriber, to_wav16k
+from assistant.voice.tts import KokoroSpeaker
+from assistant.voice.wakeword import WakeWord
+from tests.helpers import TempDirTestCase
+
+
+def opus_recording(seconds: float = 1.0) -> bytes:
+    done = subprocess.run(["ffmpeg", "-nostdin", "-loglevel", "error", "-f", "lavfi", "-i",
+                           f"sine=frequency=440:duration={seconds}:sample_rate=48000", "-c:a", "libopus", "-f", "webm",
+                           "pipe:1"], capture_output=True, check=True)
+    return done.stdout
+
+
+def wav_format(data: bytes) -> tuple[int, int, int]:
+    with wave.open(io.BytesIO(data)) as reader:
+        return reader.getframerate(), reader.getnchannels(), reader.getsampwidth()
+
+
+class ConversionTests(TempDirTestCase):
+    def test_a_browser_recording_becomes_16khz_mono_16bit_wav(self) -> None:
+        self.assertEqual(wav_format(to_wav16k(opus_recording())), (16000, 1, 2))
+        with self.assertRaises(SpeechError) as caught:
+            to_wav16k(b"not audio at all")
+        self.assertIn("couldn't read the recording", str(caught.exception))
+        with self.assertRaises(SpeechError) as caught:
+            to_wav16k(b"x", ffmpeg=str(self.tmp / "missing-ffmpeg"))
+        self.assertIn("brew install ffmpeg", str(caught.exception))
+
+
+class TranscriberTests(TempDirTestCase):
+    def fake_parakeet(self, seen: list[str], *, broken: bool = False) -> types.ModuleType:
+        module = types.ModuleType("parakeet_mlx")
+
+        class Model:
+            def transcribe(self, path: str) -> Any:
+                seen.append(path)
+                assert wav_format(Path(path).read_bytes()) == (16000, 1, 2)
+                return types.SimpleNamespace(text="  turn on   performance tracking ")
+
+        def from_pretrained(name: str) -> Model:
+            if broken:
+                raise OSError("no such model")
+            seen.append(name)
+            return Model()
+
+        module.from_pretrained = from_pretrained  # type: ignore[attr-defined]
+        return module
+
+    def test_parakeet_loads_in_the_background_and_leaves_no_file_behind(self) -> None:
+        seen: list[str] = []
+        with mock.patch.dict(sys.modules, {"parakeet_mlx": self.fake_parakeet(seen)}):
+            engine = ParakeetTranscriber("mlx-community/parakeet-tdt-0.6b-v3")
+            self.assertFalse(engine.available)
+            engine.start()
+            engine.model(wait=5)
+            self.assertTrue(engine.available)
+            self.assertEqual(engine.transcribe(opus_recording(), "audio/webm;codecs=opus"),
+                             "turn on performance tracking")
+        self.assertEqual(seen[0], "mlx-community/parakeet-tdt-0.6b-v3")
+        self.assertFalse(Path(seen[1]).exists())
+
+    def test_a_model_that_fails_to_load_says_why_and_typing_still_works(self) -> None:
+        with mock.patch.dict(sys.modules, {"parakeet_mlx": self.fake_parakeet([], broken=True)}):
+            engine = ParakeetTranscriber("x")
+            with self.assertLogs("assistant.voice.speech", level="WARNING"):
+                engine.start()
+                engine._ready.wait(5)
+        self.assertFalse(engine.available)
+        with self.assertRaises(SpeechError) as caught:
+            engine.transcribe(opus_recording(), "audio/webm")
+        self.assertIn("Parakeet couldn't load: no such model", str(caught.exception))
+
+    def test_whisper_is_the_fallback_and_auto_prefers_parakeet(self) -> None:
+        module = types.ModuleType("faster_whisper")
+        calls: list[tuple[str, Any]] = []
+
+        class WhisperModel:
+            def __init__(self, name: str, **options: Any) -> None:
+                calls.append(("load", (name, options)))
+
+            def transcribe(self, path: str, **options: Any) -> tuple[Any, Any]:
+                calls.append(("transcribe", options))
+                return iter([types.SimpleNamespace(text=" Hello"), types.SimpleNamespace(text=" there. ")]), None
+
+        module.WhisperModel = WhisperModel  # type: ignore[attr-defined]
+        with mock.patch.dict(sys.modules, {"faster_whisper": module}):
+            engine = WhisperTranscriber("base.en")
+            engine.start()
+            engine.model(wait=5)
+            self.assertEqual(engine.transcribe(opus_recording(), "audio/webm"), "Hello there.")
+        self.assertEqual(calls[0], ("load", ("base.en", {"device": "cpu", "compute_type": "int8"})))
+        self.assertEqual(calls[1], ("transcribe", {"language": "en", "vad_filter": True}))
+        both = {"parakeet_mlx", "faster_whisper"}
+        pick = lambda engine, have: speech.choose(engine, parakeet_model="p", whisper_model="w",  # noqa: E731
+                                                  installed=lambda m: m in have)
+        self.assertIsInstance(pick("auto", both), ParakeetTranscriber)
+        self.assertIsInstance(pick("auto", {"faster_whisper"}), WhisperTranscriber)
+        self.assertIsInstance(pick("whisper", both), WhisperTranscriber)
+        self.assertIsNone(pick("parakeet", {"faster_whisper"}))
+        self.assertIsNone(pick("auto", set()))
+
+
+class KokoroTests(TempDirTestCase):
+    def test_sentences_are_voiced_at_24khz_after_a_warm_up(self) -> None:
+        asked: list[dict[str, Any]] = []
+
+        class Model:
+            def generate(self, **options: Any) -> Any:
+                asked.append(options)
+                tone = np.array([math.sin(n / 10) * 0.3 for n in range(2400)], dtype=np.float32)
+                yield types.SimpleNamespace(audio=tone)
+                yield types.SimpleNamespace(audio=tone)
+
+        speaker = KokoroSpeaker("mlx-community/Kokoro-82M-bf16", voice="bf_emma", speed=1.2,
+                                loader=lambda name: Model())
+        self.assertIsNone(speaker.wav("Too early."))
+        speaker.start()
+        speaker.model(wait=5)
+        audio = speaker.wav("Your brief is ready.")
+        assert audio is not None
+        self.assertEqual(wav_format(audio), (24000, 1, 2))
+        with wave.open(io.BytesIO(audio)) as reader:
+            self.assertEqual(reader.getnframes(), 4800)
+        self.assertEqual(asked[0]["text"], "Ready.")
+        self.assertEqual({k: asked[1][k] for k in ("voice", "speed", "lang_code")},
+                         {"voice": "bf_emma", "speed": 1.2, "lang_code": "b"})
+        self.assertIsNone(tts.choose("system", model_name="m", voice="af_heart", speed=1, installed=lambda m: True))
+        self.assertIsInstance(tts.choose("auto", model_name="m", voice="af_heart", speed=1,
+                                         installed=lambda m: m == "mlx_audio"), KokoroSpeaker)
+
+
+class WakeWordTests(TempDirTestCase):
+    def test_each_session_has_its_own_state_and_a_wake_resets_it(self) -> None:
+        made: list[Any] = []
+
+        class Detector:
+            def __init__(self) -> None:
+                self.frames = 0
+                made.append(self)
+
+            def predict(self, frame: Any) -> dict[str, float]:
+                self.frames += 1
+                assert len(frame) == 1280
+                return {"hey_jarvis_v0.1": min(1.0, float(np.sqrt(np.mean(frame.astype(np.float64) ** 2))) / 8000)}
+
+        wake = WakeWord("hey jarvis", threshold=0.5, factory=Detector)
+        wake.start()
+        wake.model(wait=5)
+        quiet = struct.pack("<8000h", *([100] * 8000))
+        loud = struct.pack("<8000h", *([6000, -6000] * 4000))
+        self.assertEqual(wake.feed("window-a", quiet)[1], False)
+        self.assertEqual(wake.feed("window-b", quiet)[1], False)
+        score, woke = wake.feed("window-a", loud)
+        self.assertTrue(woke)
+        self.assertGreaterEqual(score, 0.5)
+        self.assertEqual(made[1].frames, 12, "two half-second pieces make twelve whole 80 ms frames")
+        wake.feed("window-a", quiet)
+        self.assertEqual(len(made), 4, "the session's state was reset after it woke")
+
+    def test_a_failing_detector_scores_zero(self) -> None:
+        class Broken:
+            def predict(self, frame: Any) -> dict[str, float]:
+                raise RuntimeError("onnx")
+
+        wake = WakeWord("hey_jarvis", factory=Broken)
+        wake.start()
+        wake.model(wait=5)
+        with self.assertLogs("assistant.voice.wakeword", level="ERROR"):
+            self.assertEqual(wake.feed("s", struct.pack("<2560h", *([0] * 2560))), (0.0, False))
+        self.assertIsNone(wakeword.choose(None, threshold=0.5, installed=lambda m: True))
+        self.assertIsNone(wakeword.choose("hey_jarvis", threshold=0.5, installed=lambda m: False))
