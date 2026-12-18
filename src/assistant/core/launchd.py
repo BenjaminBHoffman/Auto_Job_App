@@ -29,9 +29,14 @@ from typing import Any
 
 PATH = "/opt/homebrew/bin:/usr/local/bin:/Library/TeX/texbin:/usr/bin:/bin:/usr/sbin:/sbin"
 MODEL = "unsloth/Qwen4-35B-A3B-GGUF:UD-IQ4_XS"
+SLEEP_IDLE_SECONDS = 600
+# --sleep-idle-seconds frees the model's memory after 10 minutes without requests and reloads it on the next one,
+# so an idle server costs nearly nothing; health checks don't count as activity. Don't combine it with MTP
+# (--spec-type draft-mtp): llama.cpp can fail to reload an MTP model after sleeping.
 LLAMA_FLAGS = (
     "-hf", MODEL, "--jinja", "-c", "32768", "-np", "2", "--reasoning-budget", "0",
     "--load-mode", "mmap", "--lazy-mode", "on", "-ot", "per_layer_token_embd=CPU",
+    "--sleep-idle-seconds", str(SLEEP_IDLE_SECONDS),
     "--host", "127.0.0.1", "--port", "8080",
 )
 

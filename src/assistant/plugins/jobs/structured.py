@@ -215,7 +215,8 @@ def _fit(
     return render()
 
 
-_CSS = """body{font-family:Helvetica,Arial,sans-serif;font-size:10.5pt;line-height:1.35;margin:0;color:#111}
+_CSS = """body{font-family:Helvetica,Arial,sans-serif;font-size:10.5pt;line-height:1.35;margin:0;color:#111;
+font-variant-ligatures:none;font-feature-settings:"liga" 0,"clig" 0}
 h1{font-size:20pt;margin:0}h2{font-size:12pt;border-bottom:1px solid #999;margin:14px 0 6px}
 h3{font-size:10.5pt;margin:8px 0 2px;display:flex;justify-content:space-between}.contact{margin:2px 0 8px}
 ul{margin:2px 0 0 18px;padding:0}li{margin:1px 0}"""

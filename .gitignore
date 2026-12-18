@@ -1,0 +1,38 @@
+# Python virtual environments (setup step 4 creates .venv/)
+.venv/
+venv/
+env/
+
+# Python build output and caches (pip install -e creates src/*.egg-info/)
+__pycache__/
+*.py[cod]
+*.egg-info/
+.eggs/
+build/
+dist/
+
+# Test, lint, and type-check caches
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+
+# Secrets: never commit these (.env.example is the template, and stays)
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store
+._*
+
+# Editors
+.idea/
+.vscode/
+*.swp
+*~
+
+# The assistant's own data, if a home folder is ever created inside the repository
+assistant-home/

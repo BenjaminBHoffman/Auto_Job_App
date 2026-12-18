@@ -111,3 +111,14 @@ class StructuredTests(TempDirTestCase):
         made, _models = self.tailor({"nonsense": True})
         self.assertTrue(made.reverted)
         self.assertIn("Helped cut the nightly batch", " ".join(pdf_text(made.pdf).split()))
+
+
+class LigatureTests(TempDirTestCase):
+    def test_ligatures_read_back_as_plain_letters_and_structured_pages_avoid_them(self) -> None:
+        from assistant.plugins.jobs import structured
+
+        pdf = render_pdf("<html><body><p>Air\ufb02ow \ufb01les o\ufb00ice</p></body></html>")
+        text = pdf_text(pdf)
+        self.assertIn("Airflow files", " ".join(text.split()))
+        self.assertFalse([c for c in text if "\ufb00" <= c <= "\ufb06"], "no ligature character survives")
+        self.assertIn("font-variant-ligatures:none", structured._CSS)

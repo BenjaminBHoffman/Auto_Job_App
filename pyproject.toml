@@ -39,7 +39,7 @@ where = ["src"]
 "assistant.plugins.research" = ["examples/*"]
 
 [tool.pytest.ini_options]
-testpaths = ["tests"]
+testpaths = ["tests", "examples/notes-plugin/tests"]
 pythonpath = ["src"]
 markers = ["browser: drives real Chromium with fake media devices (NFR-9.2)"]
 

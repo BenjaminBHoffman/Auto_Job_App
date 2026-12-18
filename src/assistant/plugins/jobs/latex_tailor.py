@@ -14,9 +14,13 @@ Guarantees:
 - ``restore_contacts`` puts the originals back and reports placeholders the reply dropped or made up, which a fix
   round sends back as concrete problems.
 - ``compile_tex`` runs pdflatex in an empty temporary folder, with shell escape off and kpathsea's paranoid file access
-  (``openin_any=p``, ``openout_any=p``). A reply can't run commands, or read files outside that folder (such as
-  ``\\input{/etc/passwd}``) into a PDF bound for an employer. Compiles have a timeout; failures report the first error
-  with its line number.
+  (``openin_any=p``, ``openout_any=p``). Paranoid mode allows absolute paths under ``TEXMFOUTPUT`` and
+  ``TEXMF_OUTPUT_DIRECTORY``, so the first is pinned to that folder and the second removed (since TeX Live 2024,
+  pdfTeX also treats it as ``--output-directory``, which changes how errors name the file). Independently of any TeX
+  configuration, pdflatex's ``-recorder`` list of every file opened is checked: a read outside the folder and TeX's
+  own trees (from ``kpsewhich``), or a write outside the folder, rejects the result, and a missing list fails closed.
+  A reply can't run commands, or read files outside that folder (such as ``\\input{/etc/passwd}``) into a PDF bound
+  for an employer. Compiles have a timeout; failures report the first error with its line number.
 - ``text_check`` reads the PDF's text and lists every problem: more pages than the original, a placeholder left in, a
   contact detail missing, an unresolved reference, or too little readable text for an ATS. An empty list is FR-G9's
   passed "resume text check".
@@ -33,11 +37,13 @@ Security assumptions: the base resume is the owner's own; the model's reply is u
 
 from __future__ import annotations
 
+import functools
 import io
 import os
 import re
 import subprocess
 import tempfile
+import unicodedata
 from collections.abc import Callable, Collection, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -57,7 +63,8 @@ _SPECIALS = {"\\": r"\textbackslash{}", "&": r"\&", "%": r"\%", "$": r"\$", "#":
 _GAP = r"(?:\s|~|\\,|\\ )+"
 _PHONE_GAP = r"[^\dA-Za-z]{0,3}"
 _SUFFIXES = ["", *(chr(code) for code in range(ord("B"), ord("Z") + 1))]
-_ERROR = re.compile(r"^(?:\./)?resume\.tex:(\d+): (.+)$", re.MULTILINE)
+_ERROR = re.compile(r"^(?:\S*/)?resume\.tex:(\d+): (.+)$", re.MULTILINE)
+_OTHER_ERROR = re.compile(r"^(?:\S*/)?([^/\s:]+\.(?:tex|cls|sty|def|cfg|fd|clo)):(\d+): (.+)$", re.MULTILINE)
 
 
 class PrivacyError(ValueError):
@@ -165,9 +172,10 @@ def compile_tex(tex: str, *, pdflatex: str = "pdflatex", timeout: float = 60) ->
     with tempfile.TemporaryDirectory(prefix="assistant-latex-") as tmp:
         folder = Path(tmp)
         (folder / "resume.tex").write_text(tex, encoding="utf-8")
-        env = {**os.environ, "openin_any": "p", "openout_any": "p", "shell_escape": "f", "max_print_line": "10000"}
+        env = {name: value for name, value in os.environ.items() if name != "TEXMF_OUTPUT_DIRECTORY"}
+        env.update(SANDBOX, TEXMFOUTPUT=str(folder))
         command = [pdflatex, "-interaction=nonstopmode", "-halt-on-error", "-no-shell-escape", "-file-line-error",
-                   "resume.tex"]
+                   "-recorder", "resume.tex"]
         try:
             done = subprocess.run(command, cwd=folder, env=env, capture_output=True, text=True, timeout=timeout,
                                   stdin=subprocess.DEVNULL, check=False)
@@ -178,6 +186,13 @@ def compile_tex(tex: str, *, pdflatex: str = "pdflatex", timeout: float = 60) ->
             ) from exc
         except subprocess.TimeoutExpired:
             return Compiled(False, error=f"pdflatex didn't finish within {timeout:g} s; the document may loop forever.")
+        strays = outside_reads(folder / "resume.fls", folder, tex_roots(pdflatex))
+        if strays is None:
+            return Compiled(False, error="pdflatex didn't record which files it opened, so the result can't be "
+                                         "trusted.")
+        if strays:
+            return Compiled(False, error=f"The document tried to read a file outside its own folder ({strays[0]}), "
+                                         "so it was rejected.")
         log_path = folder / "resume.log"
         log = log_path.read_text(encoding="utf-8", errors="replace") if log_path.exists() else done.stdout
         pdf = folder / "resume.pdf"
@@ -187,9 +202,58 @@ def compile_tex(tex: str, *, pdflatex: str = "pdflatex", timeout: float = 60) ->
         return Compiled(True, int(pages.group(1)) if pages else 0, pdf.read_bytes())
 
 
+SANDBOX = {"openin_any": "p", "openout_any": "p", "shell_escape": "f", "max_print_line": "10000"}
+_ROOT_VARIABLES = ("TEXMF", "TEXMFROOT", "TEXMFDIST", "TEXMFMAIN", "TEXMFLOCAL", "TEXMFSYSVAR", "TEXMFSYSCONFIG",
+                   "TEXMFVAR", "TEXMFCONFIG", "TEXMFHOME", "TEXMFCACHE")
+
+
+@functools.cache
+def tex_roots(pdflatex: str = "pdflatex") -> tuple[Path, ...]:
+    """TeX's own trees, as kpathsea reports them: the only places outside its folder a compile may read."""
+    beside = Path(pdflatex).with_name("kpsewhich") if os.sep in pdflatex else None
+    kpsewhich = str(beside) if beside is not None and beside.exists() else "kpsewhich"
+    roots: set[Path] = set()
+    for variable in _ROOT_VARIABLES:
+        try:
+            done = subprocess.run([kpsewhich, f"-var-value={variable}"], capture_output=True, text=True, timeout=10,
+                                  check=False)
+        except (OSError, subprocess.TimeoutExpired):
+            continue
+        for part in re.split(r"[{},:;]", done.stdout.strip()):
+            part = part.strip().lstrip("!")
+            if part.startswith("/") and part != "/":
+                roots.add(Path(part).resolve())
+    return tuple(sorted(roots))
+
+
+def outside_reads(recorded: Path, folder: Path, roots: Collection[Path]) -> list[str] | None:
+    """The files a compile read or wrote outside ``folder`` and TeX's own trees, from pdflatex's ``-recorder`` list;
+    ``None`` when the list is missing, so the result can't be trusted."""
+    try:
+        lines = recorded.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return None
+    home = folder.resolve()
+    working = home
+    strays: list[str] = []
+    for line in lines:
+        kind, _, name = line.partition(" ")
+        if kind == "PWD":
+            working = Path(name).resolve()
+            continue
+        if kind not in ("INPUT", "OUTPUT") or not name:
+            continue
+        path = (Path(name) if os.path.isabs(name) else working / name).resolve()
+        allowed = [home] + ([] if kind == "OUTPUT" else list(roots))
+        if not any(path == root or root in path.parents for root in allowed) and name not in strays:
+            strays.append(name)
+    return strays
+
+
 def pdf_text(pdf: bytes) -> str:
-    """The text an ATS would read from the PDF."""
-    return "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(pdf)).pages)
+    """The text an ATS would read from the PDF, with typographic ligatures ("ﬂ") spelled out ("fl")."""
+    text = "\n".join(page.extract_text() or "" for page in PdfReader(io.BytesIO(pdf)).pages)
+    return unicodedata.normalize("NFKC", text)
 
 
 def text_check(pdf: bytes, contact: Contact, *, pages: int, max_pages: int, expected: Collection[str]) -> list[str]:
@@ -311,6 +375,10 @@ def _first_error(log: str, output: str, code: int) -> str:
         message = found.group(2).strip()
         if "Emergency stop" not in message and "Fatal error occurred" not in message:
             return f"Line {found.group(1)}: {message}"
+    for found in _OTHER_ERROR.finditer(log):
+        message = found.group(3).strip()
+        if "Emergency stop" not in message and "Fatal error occurred" not in message:
+            return f"{found.group(1)}, line {found.group(2)}: {message}"
     lines = (line[2:].strip() for line in log.splitlines() if line.startswith("! ") and "Emergency" not in line)
     bang = next(lines, "")
     return bang or f"pdflatex failed (exit {code}) without saying why."

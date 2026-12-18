@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import unittest
+from pathlib import Path
 
 from assistant.plugins.jobs.latex_tailor import (
     Contact,
@@ -131,3 +132,84 @@ class CompileTests(TempDirTestCase):
         built = compile_tex(r"\documentclass{article}\def\spin{\spin}\begin{document}\spin\end{document}", timeout=3)
         self.assertFalse(built.ok)
         self.assertIn("didn't finish", built.error)
+
+
+class RecorderTests(TempDirTestCase):
+    """The second line of defense: whatever the TeX configuration allows, the recorder catches reads outside."""
+
+    def test_a_permissive_tex_configuration_is_still_caught(self) -> None:
+        from unittest import mock
+
+        from assistant.plugins.jobs import latex_tailor
+
+        secret = self.tmp / "secret.txt"
+        secret.write_text("TOPSECRETVALUE\n")
+        with mock.patch.dict(latex_tailor.SANDBOX, {"openin_any": "a"}):
+            for document in (rf"\documentclass{{article}}\begin{{document}}\input{{{secret}}}\end{{document}}",
+                             rf"\documentclass{{article}}\newread\r\begin{{document}}\openin\r={secret} \read\r to\x \x"
+                             r"\end{document}"):
+                with self.subTest(document=document[:60]):
+                    built = compile_tex(document, timeout=30)
+                    self.assertEqual((built.ok, built.pdf), (False, None))
+                    self.assertIn("outside its own folder", built.error)
+            self.assertTrue(compile_tex(r"\documentclass{article}\begin{document}Fine.\end{document}").ok)
+
+    def test_the_recorded_list_is_judged_after_resolving_every_path(self) -> None:
+        from assistant.plugins.jobs.latex_tailor import outside_reads, tex_roots
+
+        folder = self.tmp / "work"
+        folder.mkdir()
+        alias = self.tmp / "alias"
+        alias.symlink_to(folder)
+        root = self.tmp / "texlive"
+        record = folder / "resume.fls"
+        record.write_text("\n".join([
+            f"PWD {alias}", "INPUT resume.tex", f"INPUT {alias}/resume.aux", f"INPUT {root}/texmf-dist/tex/a.sty",
+            f"INPUT {self.tmp}/secret.txt", "INPUT ../escape.txt", f"OUTPUT {root}/written-outside.log",
+            "OUTPUT resume.pdf"]))
+        self.assertEqual(outside_reads(record, folder, [root.resolve()]),
+                         [f"{self.tmp}/secret.txt", "../escape.txt", f"{root}/written-outside.log"])
+        self.assertIsNone(outside_reads(folder / "missing.fls", folder, []))
+        found = tex_roots()
+        self.assertTrue(found)
+        self.assertNotIn(Path("/"), found)
+
+
+class ErrorReportTests(TempDirTestCase):
+    """Errors name their line however TeX spells the file's path (TeX Live 2024 can print it absolute)."""
+
+    def test_the_line_is_found_whatever_the_path(self) -> None:
+        from assistant.plugins.jobs.latex_tailor import _first_error
+
+        for log in ("./resume.tex:4: Undefined control sequence.",
+                    "/private/var/folders/zz/T/assistant-latex-1a2b/resume.tex:4: Undefined control sequence.",
+                    "resume.tex:4: Undefined control sequence.\n./resume.tex:5: Emergency stop."):
+            with self.subTest(log=log[:40]):
+                self.assertEqual(_first_error(log, "", 1), "Line 4: Undefined control sequence.")
+        other = "/usr/local/texlive/2026/texmf-dist/tex/latex/moderncv/moderncv.cls:12: Missing number."
+        self.assertEqual(_first_error(other, "", 1), "moderncv.cls, line 12: Missing number.")
+        self.assertEqual(_first_error("! Undefined control sequence.\nl.4 \\undefinedthing", "", 1),
+                         "Undefined control sequence.")
+
+    def test_an_inherited_output_directory_never_reaches_pdflatex(self) -> None:
+        import os
+        import subprocess
+        from unittest import mock
+
+        from assistant.plugins.jobs import latex_tailor
+
+        seen: list[dict[str, str]] = []
+        real = subprocess.run
+
+        def recording(*args: object, **options: object) -> object:
+            if isinstance(args[0], list) and "pdflatex" in str(args[0][0]):
+                seen.append(dict(options["env"]))  # type: ignore[arg-type]
+            return real(*args, **options)  # type: ignore[call-overload]
+
+        with mock.patch.dict(os.environ, {"TEXMF_OUTPUT_DIRECTORY": str(self.tmp), "TEXMFOUTPUT": "/"}), \
+                mock.patch.object(latex_tailor.subprocess, "run", recording):
+            built = compile_tex("\\documentclass{article}\n\\begin{document}\nfine\n\\undefinedthing\n"
+                                "\\end{document}\n")
+        self.assertEqual((built.ok, built.error), (False, "Line 4: Undefined control sequence."))
+        self.assertNotIn("TEXMF_OUTPUT_DIRECTORY", seen[0])
+        self.assertIn("assistant-latex-", seen[0]["TEXMFOUTPUT"], "pinned to the compile folder, not the inherited /")

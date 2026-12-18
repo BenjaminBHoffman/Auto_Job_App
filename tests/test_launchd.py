@@ -6,7 +6,7 @@ import plistlib
 import unittest
 from pathlib import Path
 
-from assistant.core.launchd import LaunchdError, Programs, agents, check_plist, write_agents
+from assistant.core.launchd import SLEEP_IDLE_SECONDS, LaunchdError, Programs, agents, check_plist, write_agents
 from tests.helpers import TempDirTestCase
 
 HOME = Path("/Users/owner/assistant-home")
@@ -69,3 +69,13 @@ class FileTests(TempDirTestCase):
         for name, data in cases.items():
             with self.subTest(name=name):
                 self.assertNotEqual(check_plist(data, "com.assistant.voice"), [])
+
+
+class SleepTests(unittest.TestCase):
+    def test_the_local_model_sleeps_when_idle_and_never_with_mtp(self) -> None:
+        programs = Programs(Path("/Users/owner/assistant-home"), Path("/opt/assistant/bin/assistant"),
+                            Path("/opt/homebrew/bin/llama-server"), None)
+        arguments = agents(programs)["com.assistant.llama"]["ProgramArguments"]
+        self.assertEqual(arguments[arguments.index("--sleep-idle-seconds") + 1], str(SLEEP_IDLE_SECONDS))
+        self.assertNotIn("draft-mtp", arguments)
+        self.assertEqual(arguments[arguments.index("--host") + 1], "127.0.0.1")
