@@ -65,8 +65,9 @@ def find_programs(home: Path) -> Programs:
     return Programs(Path(home), assistant, Path(llama), Path(hindsight) if hindsight else None)
 
 
-def agents(programs: Programs, *, learning: bool = False) -> dict[str, dict[str, Any]]:
-    """Every LaunchAgent, by label. Hindsight's is included only when learning is on."""
+def agents(programs: Programs, *, learning: bool = False, duplex: bool = False) -> dict[str, dict[str, Any]]:
+    """Every LaunchAgent, by label. Hindsight's is included only when learning is on, and the live conversation
+    engine's only when ``voice.duplex`` is on."""
     home, assistant = programs.home, str(programs.assistant)
     found = {
         "com.assistant.llama": _agent("llama", [str(programs.llama_server), *LLAMA_FLAGS], home, keep_alive=True),
@@ -80,15 +81,17 @@ def agents(programs: Programs, *, learning: bool = False) -> dict[str, dict[str,
             raise LaunchdError("Learning is on, but hindsight-api isn't installed; see docs/SETUP.md.")
         found["com.assistant.hindsight"] = _agent("hindsight", [str(programs.hindsight)], home, keep_alive=True,
                                                   env={"HINDSIGHT_API_HOST": "127.0.0.1"})
+    if duplex:
+        found["com.assistant.duplex"] = _agent("duplex", [assistant, "duplex", "serve"], home, keep_alive=True)
     return found
 
 
-def write_agents(programs: Programs, folder: Path, *, learning: bool = False) -> list[Path]:
+def write_agents(programs: Programs, folder: Path, *, learning: bool = False, duplex: bool = False) -> list[Path]:
     """Write each agent to ``folder`` (normally ``~/Library/LaunchAgents``), checking each file as it's written."""
     folder.mkdir(parents=True, exist_ok=True)
     (programs.home / "logs").mkdir(parents=True, exist_ok=True)
     written = []
-    for label, plist in agents(programs, learning=learning).items():
+    for label, plist in agents(programs, learning=learning, duplex=duplex).items():
         path = folder / f"{label}.plist"
         path.write_bytes(plistlib.dumps(plist, fmt=plistlib.FMT_XML))
         path.chmod(0o644)

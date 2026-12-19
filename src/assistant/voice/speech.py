@@ -6,8 +6,12 @@ faster-whisper's ``WhisperModel(name).transcribe(path)``, which yields segments 
 Guarantees:
 - The browser's recording (WebM/Opus, MP4/AAC, or WAV) is converted by ffmpeg to 16 kHz mono 16-bit WAV in memory,
   then written to a private temporary file only for the engine to read, and removed at once.
-- Models load in a background thread when the server starts (NFR-4.4); until then ``available`` is false and the
-  window offers typing. A model that fails to load says why in the log, and typing keeps working.
+- Models load in the background when the server starts (NFR-4.4); until then ``available`` is false and the window
+  offers typing. A model that fails to load says why in the log, and typing keeps working.
+- Every call into a model runs on that engine's own worker thread, the one it was loaded on. MLX ties its GPU streams
+  to the thread that created them and fails with "There is no Stream(gpu, 0) in current thread" when a model is used
+  from another, as every HTTP request thread would (found on the owner's Mac). The worker is a daemon thread, so a
+  model still downloading never holds up shutdown.
 - Nothing leaves the Mac.
 """
 
@@ -16,10 +20,13 @@ from __future__ import annotations
 import importlib.util
 import logging
 import os
+import queue
 import subprocess
 import tempfile
 import threading
 from collections.abc import Callable
+from concurrent.futures import Future
+from concurrent.futures import TimeoutError as FutureTimeout
 from typing import Any
 
 log = logging.getLogger(__name__)
@@ -44,8 +51,36 @@ def to_wav16k(audio: bytes, *, ffmpeg: str = "ffmpeg", timeout: float = 60) -> b
     return done.stdout
 
 
+class _Worker:
+    """One daemon thread that runs every call it's given, in order, and hands back each result as a ``Future``."""
+
+    def __init__(self, name: str) -> None:
+        self._name = name
+        self._queue: queue.SimpleQueue[tuple[Future[Any], Callable[..., Any], tuple[Any, ...]]] = queue.SimpleQueue()
+        self._lock = threading.Lock()
+        self.thread: threading.Thread | None = None
+
+    def submit(self, work: Callable[..., Any], *args: Any) -> Future[Any]:
+        with self._lock:
+            if self.thread is None:
+                self.thread = threading.Thread(target=self._loop, name=self._name, daemon=True)
+                self.thread.start()
+        future: Future[Any] = Future()
+        self._queue.put((future, work, args))
+        return future
+
+    def _loop(self) -> None:
+        while True:
+            future, work, args = self._queue.get()
+            if future.set_running_or_notify_cancel():
+                try:
+                    future.set_result(work(*args))
+                except BaseException as exc:
+                    future.set_exception(exc)
+
+
 class _Background:
-    """Loads a model in a background thread; ``available`` once it's ready."""
+    """Loads a model on its own worker thread and runs every later call there too; ``available`` once it's ready."""
 
     name = "engine"
 
@@ -53,10 +88,18 @@ class _Background:
         self._load = load
         self._model: Any = None
         self._ready = threading.Event()
+        self._worker = _Worker(f"engine-{self.name}")
         self.problem = ""
 
     def start(self) -> None:
-        threading.Thread(target=self._run, name=f"load-{self.name}", daemon=True).start()
+        self._worker.submit(self._run)
+
+    def call(self, work: Callable[..., Any], *args: Any, timeout: float = 120) -> Any:
+        """Run ``work`` on the engine's worker thread, where its model was loaded, and wait for the result."""
+        try:
+            return self._worker.submit(work, *args).result(timeout)
+        except FutureTimeout:
+            raise SpeechError(f"{self.name} took longer than {timeout:.0f} s.") from None
 
     def _run(self) -> None:
         try:
@@ -94,7 +137,7 @@ class _FileTranscriber(_Background):
         try:
             with os.fdopen(handle, "wb") as file:
                 file.write(wav)
-            return " ".join(self._text(model, path).split())
+            return " ".join(str(self.call(self._text, model, path)).split())
         finally:
             os.unlink(path)
 

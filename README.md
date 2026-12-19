@@ -1,7 +1,7 @@
 # The assistant
 
 A personal, local-first assistant for one owner's Mac, reachable from their iPhone, PC, and Siri over Tailscale.
-It talks (Parakeet, Kokoro, an optional wake word), remembers, tracks goals, works in the background, gives a
+It talks (Parakeet, Kokoro, an optional wake word, and live back-and-forth conversation through PersonaPlex, with swappable personas such as Jarvis), remembers, tracks goals, works in the background, gives a
 morning brief, researches the web through the owner's own SearXNG, and applies to jobs: it finds postings, tailors
 the resume without inventing anything, fills Greenhouse, Lever, Ashby, and Workday forms, and submits only through
 a strict gate, with the owner's review until each site earns trust. The local model (Qwen4 on llama.cpp) does the

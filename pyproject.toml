@@ -15,6 +15,7 @@ dependencies = [
     "playwright>=1.40",
     "streamlit>=1.30",
     "keyring>=25",
+    "numpy>=1.26",
 ]
 
 [project.optional-dependencies]
@@ -34,7 +35,7 @@ version = { attr = "assistant.__version__" }
 where = ["src"]
 
 [tool.setuptools.package-data]
-"assistant.voice" = ["*.html", "*.css", "*.js", "*.png"]
+"assistant.voice" = ["*.html", "*.css", "*.js", "*.png", "personas/*"]
 "assistant.plugins.jobs" = ["examples/*"]
 "assistant.plugins.research" = ["examples/*"]
 

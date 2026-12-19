@@ -56,6 +56,7 @@ from ..core.actionlog import source
 from ..core.artifacts import ArtifactNotFound, Artifacts
 from ..core.fsutil import PRIVATE, write_json
 from ..core.plugin import Reply
+from ..core.redact import scrub
 from ..core.remote import (
     Device,
     Devices,
@@ -66,11 +67,24 @@ from ..core.remote import (
     login_allowed,
 )
 from .engines import Speaker, Transcriber, WakeDetector
+from .speech import SpeechError
+from .wsproto import WebSocket, WebSocketError, upgrade
 
 log = logging.getLogger(__name__)
 
 MAX_UPLOAD = 25 * 1024 * 1024
 CSP = "default-src 'self'; media-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"
+_HOST = re.compile(r"[A-Za-z0-9.-]+(?::\d{1,5})?")
+
+
+def _csp(host: str) -> str:
+    """The policy, with this server's own WebSocket address allowed by name (older Safari doesn't count it as
+    ``'self'``). ``host`` has already passed the host allow-list; anything unusual just leaves it out."""
+    if not _HOST.fullmatch(host):
+        return CSP
+    return f"{CSP}; connect-src 'self' ws://{host} wss://{host}"
+
+
 REMOTE_HEADERS = (
     "x-forwarded-for", "x-forwarded-host", "x-forwarded-proto", "forwarded",
     "tailscale-user-login", "tailscale-user-name", "tailscale-user-profile-pic",
@@ -108,6 +122,7 @@ class VoiceSettings:
     hands_free: bool = False
     tailnet_host: str = ""
     allowed_logins: tuple[str, ...] = ()
+    persona: str = ""
 
 
 @dataclass(frozen=True)
@@ -157,6 +172,7 @@ class VoiceServer:
         transcriber: Transcriber | None = None,
         speaker: Speaker | None = None,
         wake: WakeDetector | None = None,
+        duplex: Callable[[WebSocket, Device | None], None] | None = None,
         host: str = "127.0.0.1",
     ) -> None:
         if host != "127.0.0.1":
@@ -171,10 +187,11 @@ class VoiceServer:
         self.transcriber = transcriber
         self.speaker = speaker
         self.wake = wake
+        self.duplex = duplex
         self.token = secrets.token_urlsafe(32)
         self.events = EventFeed()
         self._static = {name: _resource(name) for name in ("page.html", "page.css", "page.js", "wake-worklet.js",
-                                                             "icon.png")}
+                                                             "duplex-worklet.js", "icon.png")}
         self._httpd = _Server(("127.0.0.1", settings.port), self)
         self._thread: threading.Thread | None = None
         self._stopped = False
@@ -263,6 +280,7 @@ class VoiceServer:
             "speech_rate": self.settings.speech_rate, "voice_name": self.settings.voice_name,
             "follow_up": self.settings.follow_up, "follow_up_seconds": self.settings.follow_up_seconds,
             "barge_in": self.settings.barge_in, "after": self.events.last_id, "state": self.state(),
+            "duplex": self.duplex is not None, "persona": self.settings.persona,
         }
         page = self._static["page.html"].decode("utf-8")
         return page.replace("{{title}}", html.escape(self.settings.name)).replace("{{config}}", _script_json(config))
@@ -524,7 +542,7 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
-        self.send_header("Content-Security-Policy", CSP)
+        self.send_header("Content-Security-Policy", _csp(self.headers.get("Host", "")))
         for name, value in (headers or {}).items():
             self.send_header(name, value)
         self.end_headers()
@@ -600,14 +618,36 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             kind = self.headers.get("Content-Type") or "application/octet-stream"
             heard = transcriber.transcribe(audio, kind).strip()
-        except Exception:
+        except Exception as exc:
             log.exception("Transcribing a recording failed")
-            raise _HttpError(502, "Speech recognition failed on that recording; please try again.") from None
+            detail = " ".join(str(exc).split())[:160]
+            why = detail if isinstance(exc, SpeechError) else f"{type(exc).__name__}: {detail}"
+            raise _HttpError(502, f"Speech recognition failed on that recording ({scrub(why)}); please try "
+                                  "again.") from None
         if not heard:
             self._send_json(200, {"heard": "", "replies": [{"say": "I didn't catch that.", "show": "",
                                                               "follow_up": False}], "state": self.app.state()})
             return
         self._send_json(200, self.app.converse(heard, spoken=True, device=device))
+
+    def _duplex(self) -> None:
+        """Live conversation: the same origin, token, and device checks as every API, then a WebSocket."""
+        if self.app.duplex is None:
+            raise _HttpError(404, "Live conversation is off; set voice.duplex: true in assistant.yaml.")
+        self._origin(required=True)
+        offered = [part.strip() for part in (self.headers.get("Sec-WebSocket-Protocol") or "").split(",")]
+        if len(offered) != 2 or offered[0] != "assistant" or not _same(offered[1], self.app.token):
+            raise _HttpError(401, "This page is out of date; reload it.")
+        device = self._paired_device()
+        try:
+            socket = upgrade(self, protocol="assistant")
+        except WebSocketError:
+            raise _HttpError(400, "Live conversation needs a WebSocket connection.") from None
+        try:
+            self.app.duplex(socket, device)
+        except Exception:
+            log.exception("The live conversation failed")
+            socket.close(1011)
 
     def _tts(self) -> None:
         self._api(post=True)
@@ -688,6 +728,9 @@ _ROUTES: dict[tuple[str, str], Callable[[_Handler], None]] = {
     ("GET", "/wake-worklet.js"): lambda handler: handler._file("wake-worklet.js", "text/javascript; charset=utf-8",
                                                                 public=False),
     ("POST", "/pair"): _Handler._pair,
+    ("GET", "/duplex-worklet.js"): lambda handler: handler._file("duplex-worklet.js", "text/javascript; charset=utf-8",
+                                                                  public=False),
+    ("GET", "/api/duplex"): _Handler._duplex,
     ("GET", "/api/events"): _Handler._events,
     ("GET", "/api/state"): _Handler._state,
     ("POST", "/api/say"): _Handler._say,

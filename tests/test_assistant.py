@@ -257,3 +257,26 @@ class FailureTests(AssistantTestCase):
             reply = self.first("explode")
         self.assertEqual(reply.say, "Sorry, explode didn't work.")
         self.assertIn("token=REDACTED", reply.show)
+
+
+class HandoffDecisionTests(AssistantTestCase):
+    """Live conversation hands over only actions; conversation stays with the conversation model."""
+
+    def test_only_actions_and_answers_to_them_get_replies(self) -> None:
+        self.assertIsNotNone(self.assistant.handle_action("note buy oat milk"))
+        self.assertEqual(NotesPlugin.written, ["buy oat milk"])
+        self.brain.answers.append({"action": "answer", "slots": [], "say": "It's Tuesday."})
+        self.assertIsNone(self.assistant.handle_action("what day is it"))
+        self.assertIsNone(self.assistant.handle_action("hmm, interesting"))
+        self.brain.answers.append({"action": "notes.clear", "slots": [], "say": ""})
+        question = self.assistant.handle_action("get rid of my notes")
+        assert question is not None
+        self.assertTrue(question[-1].follow_up)
+        answer = self.assistant.handle_action("yes")
+        assert answer is not None
+        self.assertFalse(answer[-1].follow_up)
+
+    def test_a_persona_style_reaches_the_brain(self) -> None:
+        styled = Assistant(self.services, style="Speak like Jarvis.")
+        styled.handle("what's the weather like on mars")
+        self.assertIn("Speak like Jarvis.", self.brain.requests[-1].system)

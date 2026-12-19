@@ -102,9 +102,14 @@ class HostAndHeaderTests(ServerTestCase):
     def test_the_local_window_carries_the_token_strict_headers_and_no_inline_code(self) -> None:
         status, headers, body = self.call("GET", "/")
         self.assertEqual(status, 200)
+        own = f"127.0.0.1:{self.server.port}"
         self.assertEqual((headers["content-security-policy"], headers["x-content-type-options"],
-                          headers["cache-control"]), (CSP, "nosniff", "no-store"))
+                          headers["cache-control"]),
+                         (f"{CSP}; connect-src 'self' ws://{own} wss://{own}", "nosniff", "no-store"))
         self.assertNotIn("unsafe-inline", CSP)
+        from assistant.voice.server import _csp
+
+        self.assertEqual(_csp("evil.example/ws:"), CSP, "an unusual Host adds nothing to the policy")
         page = body.decode()
         found = re.search(r'<script type="application/json" id="config">(.*?)</script>', page, re.S)
         assert found is not None
@@ -310,3 +315,27 @@ class RenderTests(unittest.TestCase):
         page = render_markdown("[x](javascript:alert(1)) [y](http://example.com) [z](/etc/passwd)")
         self.assertNotIn("<a", page)
         self.assertIn("[x](javascript:alert(1))", page)
+
+
+class TranscriptionFailureTests(ServerTestCase):
+    """A failed transcription says why, so the window (and the owner) can tell what went wrong."""
+
+    def test_the_reason_reaches_the_window(self) -> None:
+        from assistant.voice.speech import SpeechError
+
+        for error, expected in ((RuntimeError("There is no Stream(gpu, 0) in current thread."),
+                                 "(RuntimeError: There is no Stream(gpu, 0) in current thread.)"),
+                                (SpeechError("ffmpeg couldn't read the recording: moov atom not found"),
+                                 "(ffmpeg couldn't read the recording: moov atom not found)")):
+            with self.subTest(error=type(error).__name__):
+                def failing(audio: bytes, content_type: str, error: Exception = error) -> str:
+                    raise error
+
+                self.transcriber.transcribe = failing  # type: ignore[method-assign]
+                with self.assertLogs("assistant.voice.server", level="ERROR"):
+                    status, _, body = self.local("POST", "/api/audio", b"fake-webm-bytes",
+                                                 **{"Content-Type": "audio/webm"})
+                self.assertEqual(status, 502)
+                message = json.loads(body)["error"]
+                self.assertIn(expected, message)
+                self.assertTrue(message.startswith("Speech recognition failed on that recording"))

@@ -60,8 +60,15 @@
     const response = await api(path, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
-    if (!response.ok) throw new Error(await reason(response));
+    if (!response.ok) throw await macError(response);
     return response.json();
+  }
+
+  // An answer from the Mac that says something went wrong, as opposed to not reaching the Mac at all.
+  async function macError(response) {
+    const error = new Error(await reason(response));
+    error.fromMac = true;
+    return error;
   }
 
   // Showing replies (FR-A4) ----------------------------------------------------------------------------------------
@@ -155,6 +162,7 @@
     }
     transcript.append(item);
     item.scrollIntoView({ block: "end", behavior: reduceMotion ? "auto" : "smooth" });
+    return item;
   }
 
   function updateQuick() {
@@ -200,7 +208,8 @@
   }
 
   function failed(error) {
-    addLine("assistant", "Something went wrong reaching the Mac.", String((error && error.message) || error));
+    if (error && error.fromMac) addLine("assistant", String(error.message));
+    else addLine("assistant", "I couldn't reach the Mac.", String((error && error.message) || error));
     idle();
   }
 
@@ -473,7 +482,7 @@
       const response = await api("/api/audio", {
         method: "POST", headers: { "Content-Type": blob.type || "application/octet-stream" }, body: blob,
       });
-      if (!response.ok) throw new Error(await reason(response));
+      if (!response.ok) throw await macError(response);
       const result = await response.json();
       if (result.heard) addLine("you", result.heard);
       await present(result);
@@ -588,6 +597,99 @@
       // The Mac may be asleep or restarting; the next poll tries again.
     }
     setTimeout(poll, 2000);
+  }
+
+  // Live conversation: the microphone streams to the Mac, and PersonaPlex answers while you speak. Actions are
+  // handed to the assistant on the Mac, which takes the floor, answers, and hands it back.
+  let live = null;
+
+  async function startLive() {
+    if (live) return;
+    stopSpeaking();
+    if (listening) listening.cancel();
+    if (handsFree) {
+      $("handsfree").checked = false;
+      handsFree.stop();
+      handsFree = null;
+    }
+    setMode("thinking", "Starting the conversation…");
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
+      });
+      const context = new AudioContext({ sampleRate: 24000 });
+      await context.audioWorklet.addModule("/duplex-worklet.js");
+      const capture = new AudioWorkletNode(context, "duplex-capture");
+      const player = new AudioWorkletNode(context, "duplex-player", { outputChannelCount: [1] });
+      context.createMediaStreamSource(stream).connect(capture);
+      player.connect(context.destination);
+      const scheme = location.protocol === "https:" ? "wss://" : "ws://";
+      const socket = new WebSocket(scheme + location.host + "/api/duplex", ["assistant", config.token]);
+      socket.binaryType = "arraybuffer";
+      live = { stream, context, socket, player, started: false, line: null };
+      capture.port.onmessage = (event) => {
+        if (live && live.started && socket.readyState === WebSocket.OPEN) socket.send(event.data);
+      };
+      socket.onmessage = (event) => liveMessage(event.data);
+      socket.onclose = () => stopLive(false);
+    } catch (error) {
+      addLine("assistant", "Live conversation couldn't start.", String((error && error.message) || error));
+      stopLive(false);
+    }
+  }
+
+  function liveMessage(data) {
+    if (!live) return;
+    if (data instanceof ArrayBuffer) {
+      live.player.port.postMessage(data, [data]);
+      return;
+    }
+    const message = JSON.parse(data);
+    if (message.type === "loading") {
+      setMode("thinking", `Getting ${message.persona || "the conversation"} ready…`);
+    } else if (message.type === "started") {
+      live.started = true;
+      setMode("listening", "Live: just talk.");
+    } else if (message.type === "text") {
+      if (!live.line) live.line = addLine("assistant", "");
+      live.line.querySelector(".say").textContent += message.delta;
+    } else if (message.type === "hold") {
+      live.player.port.postMessage({ clear: true });
+      live.line = null;
+    } else if (message.type === "handoff") {
+      addLine("you", message.heard);
+      for (const reply of message.replies) addLine("assistant", reply.say, reply.show);
+      if (!message.voiced && "speechSynthesis" in window) {
+        for (const reply of message.replies) speechSynthesis.speak(new SpeechSynthesisUtterance(reply.say));
+      }
+    } else if (message.type === "resume") {
+      live.line = null;
+    } else if (message.type === "notice" || message.type === "error") {
+      addLine("assistant", message.message);
+    } else if (message.type === "ended") {
+      stopLive(false);
+    }
+  }
+
+  function stopLive(tell = true) {
+    if (!live) return;
+    const ending = live;
+    live = null;
+    if (tell && ending.socket.readyState === WebSocket.OPEN) ending.socket.send(JSON.stringify({ type: "stop" }));
+    try {
+      ending.socket.close();
+    } catch {
+      // already closed
+    }
+    ending.stream.getTracks().forEach((track) => track.stop());
+    ending.context.close();
+    $("converse").checked = false;
+    idle();
+  }
+
+  if (config.duplex) {
+    $("converselabel").hidden = false;
+    $("converse").addEventListener("change", (event) => (event.target.checked ? startLive() : stopLive()));
   }
 
   dial.addEventListener("click", talk);

@@ -5,6 +5,7 @@ pypdf>=4
 playwright>=1.40
 streamlit>=1.30
 keyring>=25
+numpy>=1.26
 
 # Speech on Apple Silicon (the "speech" extra)
 parakeet-mlx>=0.4

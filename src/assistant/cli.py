@@ -7,12 +7,16 @@ global options are ``--home`` and ``-v``. Changes made here are attributed to ``
 from __future__ import annotations
 
 import argparse
+import json
 import logging
+import os
 import shutil
 import sys
 import threading
+import urllib.request
 from collections.abc import Callable, Sequence
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from .core.actionlog import ActionLog, format_records
 from .core.doctor import run_doctor
@@ -76,6 +80,11 @@ def _parser() -> argparse.ArgumentParser:
     devices = command("devices", _devices, "List, pair, add, or remove devices.")
     devices.add_argument("action", nargs="?", default="list", choices=["list", "pair", "add", "remove"])
     devices.add_argument("name", nargs="*")
+    persona = command("persona", _persona, "List personas, check one, or list the engine's built-in voices.")
+    persona.add_argument("action", nargs="?", default="list", choices=["list", "check", "voices"])
+    persona.add_argument("name", nargs="?")
+    command("duplex", _duplex, "Run the live conversation engine (PersonaPlex) on this Mac.").add_argument(
+        "action", choices=["serve"])
     goals = command("goals", _goals, "List, add, or close goals.")
     goals.add_argument("action", nargs="?", default="list", choices=["list", "add", "done", "drop"])
     goals.add_argument("text", nargs="*")
@@ -103,7 +112,10 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _init(home: Home, args: argparse.Namespace, out: Out, ask: Callable[[str], str]) -> int:
+    from .voice.persona import init_personas
+
     created = init_home(home)
+    created += init_personas(home)
     Memory(home.memory_db, home.memory_md)
     for path in created:
         out(f"Created {path}")
@@ -113,8 +125,9 @@ def _init(home: Home, args: argparse.Namespace, out: Out, ask: Callable[[str], s
         from .core.launchd import LaunchdError, find_programs, write_agents
 
         try:
+            settings = load_settings(home)
             written = write_agents(find_programs(home.root), Path.home() / "Library" / "LaunchAgents",
-                                   learning=load_settings(home).learning.enabled)
+                                   learning=settings.learning.enabled, duplex=settings.voice.duplex)
         except LaunchdError as exc:
             out(str(exc))
             return 1
@@ -328,3 +341,61 @@ def _artifacts(home: Home, args: argparse.Namespace, out: Out, ask: Callable[[st
 def main_entry() -> None:
     """The console script: exit with ``main``'s status."""
     raise SystemExit(main())
+
+
+def _persona(home: Home, args: argparse.Namespace, out: Out, ask: Callable[[str], str]) -> int:
+    from .voice.persona import list_personas, load_persona
+
+    current = load_settings(home).voice.persona
+    if args.action == "voices":
+        url = urlsplit(load_settings(home).voice.duplex_url)
+        try:
+            with urllib.request.urlopen(f"http://{url.hostname}:{url.port or 8998}/api/status", timeout=5) as reply:
+                voices = json.load(reply).get("voices") or []
+        except (OSError, ValueError):
+            out("The conversation engine isn't running; start it with `assistant duplex serve`.")
+            return 1
+        out("Built-in voices: " + ", ".join(str(voice) for voice in voices))
+        return 0
+    names = [args.name or current] if args.action == "check" else list_personas(home)
+    if not names:
+        out("There are no personas yet; run `assistant init`.")
+        return 1
+    failed = False
+    for slug in names:
+        try:
+            persona = load_persona(home, slug)
+        except ConfigError as exc:
+            out(f"✗ {slug}: {exc}")
+            failed = True
+            continue
+        source = "your recording" if persona.recording is not None else f"the built-in voice {persona.engine_voice}"
+        mark = "*" if slug == current else " "
+        out(f"{mark} {slug}: {persona.name}, speaking with {source}")
+    return 1 if failed else 0
+
+
+def _duplex(home: Home, args: argparse.Namespace, out: Out, ask: Callable[[str], str],
+            run: Callable[[list[str]], None] | None = None) -> int:
+    """Start the PersonaPlex engine in its own environment, with each persona recording offered as a voice."""
+    from .voice.persona import list_personas, load_persona
+
+    settings = load_settings(home)
+    artifact = Path(settings.voice.duplex_artifact).expanduser()
+    python = artifact / ".venv" / "bin" / "python"
+    if not python.exists():
+        out(f"PersonaPlex Edge isn't set up in {artifact}; follow \"Live conversation\" in docs/SETUP.md.")
+        return 1
+    host = Path(__file__).resolve().parent / "voice" / "duplex_host.py"
+    command = [str(python), str(host), "--artifact", str(artifact), "--cache", str(home.data / "voices"),
+               "--port", str(urlsplit(settings.voice.duplex_url).port or 8998)]
+    for slug in list_personas(home):
+        try:
+            persona = load_persona(home, slug)
+        except ConfigError as exc:
+            out(f"Skipping the persona {slug}: {exc}")
+            continue
+        if persona.recording is not None:
+            command += ["--voice", f"{persona.engine_voice}={persona.recording}"]
+    (run or (lambda argv: os.execv(argv[0], argv)))(command)
+    return 0

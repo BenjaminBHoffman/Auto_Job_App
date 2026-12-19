@@ -97,6 +97,10 @@ class Voice(Section):
     wake_word: str | bool = "off"
     wake_threshold: float = Field(0.5, gt=0, lt=1)
     confirm_actions: bool = True
+    persona: str = "jarvis"
+    duplex: bool = False
+    duplex_url: str = "ws://127.0.0.1:8998/api/stream"
+    duplex_artifact: str = "~/personaplex-edge-q4"
 
     @property
     def wake_phrase(self) -> str | None:
@@ -186,6 +190,10 @@ voice:
   wake_word: "off"                 # a phrase such as hey_jarvis turns on hands-free listening
   wake_threshold: 0.5
   confirm_actions: true            # ask "Should I go ahead?" before changing anything
+  persona: jarvis                  # a file in config/personas: who the assistant sounds and acts like
+  duplex: false                    # true turns on live, back-and-forth conversation with PersonaPlex
+  duplex_url: ws://127.0.0.1:8998/api/stream
+  duplex_artifact: ~/personaplex-edge-q4   # where the PersonaPlex MLX download lives
 memory:
   enabled: true
 brief:

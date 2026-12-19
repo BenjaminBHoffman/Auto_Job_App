@@ -7,7 +7,9 @@ import math
 import struct
 import subprocess
 import sys
+import threading
 import types
+from concurrent.futures import ThreadPoolExecutor
 import wave
 from pathlib import Path
 from typing import Any
@@ -16,6 +18,7 @@ from unittest import mock
 import numpy as np
 
 from assistant.voice import speech, tts, wakeword
+from assistant.voice.engines import wav_bytes
 from assistant.voice.speech import ParakeetTranscriber, SpeechError, WhisperTranscriber, to_wav16k
 from assistant.voice.tts import KokoroSpeaker
 from assistant.voice.wakeword import WakeWord
@@ -187,3 +190,60 @@ class WakeWordTests(TempDirTestCase):
             self.assertEqual(wake.feed("s", struct.pack("<2560h", *([0] * 2560))), (0.0, False))
         self.assertIsNone(wakeword.choose(None, threshold=0.5, installed=lambda m: True))
         self.assertIsNone(wakeword.choose("hey_jarvis", threshold=0.5, installed=lambda m: False))
+
+
+class ThreadAffinityTests(TempDirTestCase):
+    """MLX models work only on the thread that made them; requests arrive on other threads (found on the Mac)."""
+
+    @staticmethod
+    def mlx_like() -> Any:
+        home = threading.get_ident()
+
+        def check() -> None:
+            if threading.get_ident() != home:
+                raise RuntimeError("There is no Stream(gpu, 0) in current thread.")
+
+        return check
+
+    def test_transcription_runs_on_the_thread_that_loaded_the_model(self) -> None:
+        module = types.ModuleType("parakeet_mlx")
+        outer = self
+
+        class Model:
+            def __init__(self) -> None:
+                self.check = outer.mlx_like()
+
+            def transcribe(self, path: str) -> Any:
+                self.check()
+                return types.SimpleNamespace(text="turn on tracking")
+
+        module.from_pretrained = lambda name: Model()  # type: ignore[attr-defined]
+        with mock.patch.dict(sys.modules, {"parakeet_mlx": module}):
+            engine = ParakeetTranscriber("mlx-community/parakeet-tdt-0.6b-v3")
+            engine.start()
+            engine.model(wait=5)
+            with ThreadPoolExecutor(max_workers=2) as requests:
+                heard = [requests.submit(engine.transcribe, wav_bytes([0.0] * 1600, rate=16000), "audio/wav")
+                         for _ in range(3)]
+                self.assertEqual([f.result(10) for f in heard], ["turn on tracking"] * 3)
+        assert engine._worker.thread is not None
+        self.assertTrue(engine._worker.thread.daemon)
+
+    def test_kokoro_voices_every_sentence_on_its_own_thread(self) -> None:
+        outer = self
+
+        class Model:
+            def __init__(self) -> None:
+                self.check = outer.mlx_like()
+
+            def generate(self, **options: Any) -> Any:
+                self.check()
+                yield types.SimpleNamespace(audio=np.zeros(2400, dtype=np.float32))
+
+        speaker = KokoroSpeaker("mlx-community/Kokoro-82M-bf16", loader=lambda name: Model())
+        speaker.start()
+        speaker.model(wait=5)
+        with ThreadPoolExecutor(max_workers=1) as requests:
+            audio = requests.submit(speaker.wav, "Your brief is ready.").result(10)
+        self.assertIsNotNone(audio)
+        self.assertEqual(wav_format(audio or b""), (24000, 1, 2))

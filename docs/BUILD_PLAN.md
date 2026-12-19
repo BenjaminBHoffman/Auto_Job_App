@@ -16,7 +16,7 @@ current as the build moves. Requirement IDs (FR-…, NFR-…) refer to the spec;
 | 7. Remote access | **Done.** Pairing, device keys, bearer keys for Siri, the allow-list, push, `assistant remote` and `assistant devices`. | `test_remote`, `test_voice_server`, `test_cli` |
 | 8. Docs and packaging | **Done.** `SETUP.md` (23 steps), `PLUGINS.md` with the tested `examples/notes-plugin`, `requirements.txt`, the diagrams, the LaunchAgents and `assistant init --launch-agents`. | `test_docs`, `test_launchd` |
 
-All 432 tests pass (`python -m unittest discover -s tests -t .`, also collected by `pytest`), with the six browser tests passing in five consecutive runs, with
+All 464 tests pass (`python -m unittest discover -s tests -t .`, also collected by `pytest`), with the six browser tests passing in five consecutive runs, with
 no resource warnings in dev mode (`-X dev`), and again from a fresh extraction of the zip.
 
 **Built ahead of order.** In session 3 the owner chose to keep building in the sandbox, so the modules of later
@@ -93,6 +93,22 @@ that has never run. Without ruff, line lengths (120), unused imports, and leftov
   `research deep` name. Every feature in the spec is now built; what remains is the live checks in HANDOFF.md.
   A test that failed once in four fresh runs was the earlier goal-order mistake, repeated in the example plug-in's
   test; fixed and checked over 25 runs.
+- Session 15: the owner's first `pytest` on the Mac failed 4 subtests in 2 tests. The LaTeX sandbox let a compile read a
+  file in macOS's temporary folder (an inherited TEXMFOUTPUT); it's now pinned and backed by a recorder check that
+  doesn't depend on TeX's configuration. Chromium's Mac fonts produced the "ﬂ" ligature in extracted text; text is
+  now normalized and structured resumes avoid ligatures. Three regression tests added.
+- Session 16: on the Mac, the sandbox fix broke one test: setting TEXMF_OUTPUT_DIRECTORY made TeX Live 2024+ treat it as
+  --output-directory, so errors named the resume by its absolute path and the parser missed the line. The variable
+  is now removed instead, and the parser accepts any path. Two regression tests added.
+- Session 17: the local model now sleeps when idle. Speech recognition failed on the owner's Mac: MLX models were
+  loaded on one thread and used on request threads ("There is no Stream(gpu, 0) in current thread"). Each engine now
+  runs every model call on its own worker thread; a test with an MLX-like model reproduces the failure without the
+  fix. Errors now carry their reason, and the window no longer blames the connection for the Mac's own errors.
+- Session 18: live conversation. Researched PersonaPlex (NVIDIA), its MLX port PersonaPlex Edge, and the open-jarvis
+  and open-ultron projects; built personas (Jarvis first, swappable files, a rights rule for recordings), the engine
+  host (Edge unchanged, in its own environment, plus persona voices from recordings), a dependency-free WebSocket
+  layer, the bridge with the handoff to the assistant for actions, and the window's Converse mode, tested end to end
+  with a fake engine, including in Chromium.
 
 ## How each phase ends
 

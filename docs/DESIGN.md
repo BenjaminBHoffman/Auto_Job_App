@@ -287,6 +287,60 @@ Three rules shape every module:
 91. **`keyring` is a regular dependency**, since Workday accounts and the IMAP password need the Keychain; the speech
     engines, learning, Claude, and Local Deep Research are optional extras.
 
+92. **The LaTeX sandbox no longer depends on the TeX configuration.** Found on the owner's Mac: kpathsea's paranoid
+    mode allows absolute paths under `TEXMFOUTPUT` (or `TEXMF_OUTPUT_DIRECTORY`), and an inherited value let a compile
+    read a file in macOS's temporary folder. `TEXMFOUTPUT` is now pinned to the compile folder and
+    `TEXMF_OUTPUT_DIRECTORY` removed from pdflatex's environment, and pdflatex's `-recorder` list is checked after
+    every compile: a read outside the folder and TeX's own trees (from
+    `kpsewhich`), or a write outside the folder, rejects the result, and a missing list fails closed.
+93. **Extracted PDF text spells ligatures out** (NFKC normalization, so "ﬂ" reads "fl"), and structured resumes are
+    rendered without ligatures. Found on the owner's Mac, where Chromium's fonts turned "fl" into one glyph; left
+    alone, the ATS score would have missed "Airflow", and real ATS parsers may stumble on it the same way.
+
+94. **`TEXMF_OUTPUT_DIRECTORY` is removed, never set.** Since TeX Live 2024, pdfTeX uses it as `--output-directory`
+    when the option isn't given; set to the compile folder, it made pdfTeX open the resume by its absolute path, so
+    error lines named that path and the parser missed them (found on the owner's Mac; TeX Live 2023 ignores the
+    variable). Removing it also keeps an inherited value from widening paranoid mode. The parser now accepts any path
+    to the resume, and names errors in other files (such as a `.cls`) too.
+
+95. **The local model sleeps when idle** (`--sleep-idle-seconds 600`, verified against llama.cpp's server
+    documentation): after 10 minutes without requests it frees the model's memory and reloads it on the next request,
+    so background work keeps it awake and nothing else has to manage it. MTP is never combined with it, since
+    llama.cpp can fail to reload an MTP model after sleeping. Every model timeout leaves room for the reload.
+
+96. **Each speech engine runs every model call on its own worker thread**, the one it loaded on. MLX ties GPU
+    streams to the thread that created them, so loading Parakeet in the background and transcribing on HTTP request
+    threads failed with "There is no Stream(gpu, 0) in current thread" (found on the owner's Mac; the tests' stand-ins
+    didn't care about threads, and now one does). Kokoro had the same flaw, hidden by its fallback to the Mac's
+    voices. The worker is a daemon thread, so a model still downloading never holds up shutdown.
+97. **Errors say where they happened.** A failed transcription's message carries its reason, and the window says
+    it couldn't reach the Mac only when no answer came back; otherwise it shows the Mac's own message.
+
+98. **Live conversation uses PersonaPlex as the conversational front end, and hands actions to the assistant** (the
+    owner chose "most natural talk, actions via handoff"). PersonaPlex can be wrong, so it never acts: each finished
+    utterance is transcribed on the Mac and given to the assistant's instant commands and brain, which reply only for
+    actions (or answers to one in progress); everything else stays with PersonaPlex.
+99. **The engine runs in PersonaPlex Edge's own pinned environment**, as its own LaunchAgent, never in the
+    assistant's; its host script imports nothing from the assistant, so MLX versions can't conflict (after session
+    17's MLX thread bug).
+100. **A persona's voice from a recording is built the way PersonaPlex's voice prompts are**: encoded with the model's
+    codec and replayed on the assistant's channel with the text padded, saved in Edge's voice format (`embeddings`,
+    `cache`) and keyed by the recording's SHA-256. Edge's server is reused unchanged: the host wraps the artifact's
+    voice lookup and extends its voice list. Building uses Edge's internal generator steps (revision 9ef3ef7), so it's
+    a live check after any Edge update.
+101. **Personas are files** (`config/personas/*.yaml`): role prompt, reply style, voice, and handoff voice. A recording
+    needs a written rights statement; cloning real people's voices without consent, including actors', is out of
+    scope.
+102. **WebSocket without a dependency.** The voice server is built on the standard library's HTTP server, so RFC 6455
+    is implemented in `voice/wsproto.py` (handshake, masking rules, fragments, pings, size limits). The window's token
+    travels as a subprotocol, since browsers can't set WebSocket headers; the origin and device checks are the same as
+    every API's. The page policy names the server's own `ws://` and `wss://` address, which older Safari doesn't count
+    as `'self'`.
+103. **While the assistant holds the floor, PersonaPlex hears silence and isn't heard**, so it doesn't react to the
+    assistant's speech; a question (a confirmation) keeps the floor until the owner answers.
+104. **Handoff replies use Kokoro with the persona's handoff voice**, not the recording's voice: a known gap. The same
+    voice would need either a cloning text-to-speech model or forcing PersonaPlex's text channel, both left for later.
+
 ## Decisions made now for later phases
 
 - **The local model server** (Phase 8, NFR-6.1). Unsloth's guide keeps Qwen4's Engram table on the SSD with

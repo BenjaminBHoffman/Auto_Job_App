@@ -1,5 +1,6 @@
 """The guides (FR-I5, FR-F3): every LaunchAgent is a valid plist, every command the setup guide gives exists, and the
-example plug-in's own tests pass as part of this suite."""
+example plug-in's own tests pass as part of this suite (through ``load_tests`` under unittest; pytest collects them
+from ``testpaths`` in pyproject.toml instead)."""
 
 from __future__ import annotations
 

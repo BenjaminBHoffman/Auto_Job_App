@@ -4,7 +4,9 @@ Verified against mlx-audio's documentation: ``load_model("mlx-community/Kokoro-8
 ``model.generate(text=…, voice=…, speed=…, lang_code=…)`` yields results whose ``audio`` is the waveform, at
 24 kHz.
 
-Guarantees: the model loads in the background when the server starts and warms up by saying "Ready." (NFR-4.4);
+Guarantees: the model loads in the background when the server starts and warms up by saying "Ready." (NFR-4.4),
+on the engine's own worker thread, where every sentence is voiced too (MLX models only work on the thread that made
+them);
 until then ``available`` is false and the window uses the Mac's own voices. A sentence that fails to voice returns
 nothing, so the window falls back for it.
 """
@@ -46,7 +48,7 @@ class KokoroSpeaker(_Background):
         if not self.available:
             return None
         try:
-            return self._voice(self.model(wait=0), text)
+            return bytes(self.call(self._voice, self._model, text, timeout=60))
         except Exception:
             log.exception("Kokoro couldn't voice a sentence")
             return None

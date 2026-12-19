@@ -79,3 +79,14 @@ class SleepTests(unittest.TestCase):
         self.assertEqual(arguments[arguments.index("--sleep-idle-seconds") + 1], str(SLEEP_IDLE_SECONDS))
         self.assertNotIn("draft-mtp", arguments)
         self.assertEqual(arguments[arguments.index("--host") + 1], "127.0.0.1")
+
+
+class DuplexAgentTests(unittest.TestCase):
+    def test_the_engine_has_an_agent_only_when_live_conversation_is_on(self) -> None:
+        programs = Programs(Path("/Users/owner/assistant-home"), Path("/opt/assistant/bin/assistant"),
+                            Path("/opt/homebrew/bin/llama-server"), None)
+        self.assertNotIn("com.assistant.duplex", agents(programs))
+        agent = agents(programs, duplex=True)["com.assistant.duplex"]
+        self.assertEqual(agent["ProgramArguments"][1:], ["duplex", "serve"])
+        self.assertTrue(agent["KeepAlive"])
+        self.assertEqual(check_plist(plistlib.dumps(agent), "com.assistant.duplex"), [])

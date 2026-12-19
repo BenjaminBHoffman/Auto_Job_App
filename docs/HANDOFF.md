@@ -4,11 +4,11 @@ Every feature in the spec is built and tested in a sandbox that had no package a
 run it for real on the owner's Mac: install the packages, run the suite with real Pydantic, run `ruff`, and make the
 live checks below. Copy `assistant-spec.md` and `build-prompt.md` into `docs/spec/` first, so a later session can
 read the spec and the rules it was built under. Then read `docs/BUILD_PLAN.md` (status, and the acceptance
-checklist item by item) and `docs/DESIGN.md` (91 decisions, and the log of every interface verified).
+checklist item by item) and `docs/DESIGN.md` (104 decisions, and the log of every interface verified).
 
 ## Where it stands
 
-- 432 tests pass with no network: unit tests, HTTP stand-ins for every service, fake CLIs, real pdflatex compiles,
+- 464 tests pass with no network: unit tests, HTTP stand-ins for every service, fake CLIs, real pdflatex compiles,
   real ffmpeg conversions, and Chromium tests of the voice window, the imitation Greenhouse and Workday sites, the
   structured resume's PDF, the Gmail reader, and the browser agent. They are `unittest.TestCase` classes, collected
   by pytest.
@@ -20,7 +20,7 @@ checklist item by item) and `docs/DESIGN.md` (91 decisions, and the log of every
 ## First steps
 
 1. Follow `docs/SETUP.md` steps 1 to 6 (they install everything, including `pip install -e '.[dev,speech]'`).
-2. `pytest`: expect 432 passed. Any failure in the Pydantic-dependent tests is where real Pydantic differs from the
+2. `pytest`: expect 464 passed. Any failure in the Pydantic-dependent tests is where real Pydantic differs from the
    stand-in; fix the code, not the test, unless the test asserts Pydantic's own wording.
 3. `ruff check .`: fix what it reports, then run `pytest` again.
 4. Continue with `docs/SETUP.md` from step 7.
@@ -37,6 +37,10 @@ Each is noted where it matters in `docs/DESIGN.md`:
   untrusted, so the first real applications wait in review either way.
 - **Mac specifics:** Messages' `attributedBody` decoding against the real database; the Tailscale CLI path from the
   Mac app; the review page under real Streamlit; the speech engines' first downloads and warm-up.
+- **Live conversation:** listen to a persona voice built from a recording (decision 100); Converse in Safari
+  (a 24 kHz AudioContext and the worklets); whether speakers' echo causes false handoffs (headphones are advised), and
+  the loudness threshold for utterances (`SPEECH_RMS` in `voice/duplex.py`); how long a handoff takes (transcription
+  plus the brain).
 - **Services:** Hindsight's provider settings (point it at llama-server as an OpenAI-compatible provider) and its
   `--host 127.0.0.1`; Kev on port 9931; Magnitude's address.
 

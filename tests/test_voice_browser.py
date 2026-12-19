@@ -198,3 +198,18 @@ class HandsFreeTests(WindowTestCase):
         self.assertEqual(len({session for session, _ in self.wake.calls}), 1)
         self.assertTrue(all(size == 16_000 for _, size in self.wake.calls))
         self.assertEqual(page.evaluate("document.body.dataset.mic"), "on")
+
+
+class FailureMessageTests(WindowTestCase):
+    def test_a_failed_recording_shows_the_macs_reason_not_a_connection_problem(self) -> None:
+        def failing(audio: bytes, content_type: str) -> str:
+            raise RuntimeError("There is no Stream(gpu, 0) in current thread.")
+
+        self.transcriber.transcribe = failing  # type: ignore[method-assign]
+        page = self.open(write_mic(self.tmp / "mic.wav", [("silence", 0.8), ("speech", 1.5), ("silence", 3.0)]))
+        with self.assertLogs("assistant.voice.server", level="ERROR"):
+            page.click("#dial")
+            self.wait(page, "document.body.innerText.includes('Speech recognition failed')", seconds=20)
+        text = page.inner_text("body")
+        self.assertIn("(RuntimeError: There is no Stream(gpu, 0) in current thread.)", text)
+        self.assertNotIn("reach the Mac", text)

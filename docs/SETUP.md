@@ -108,14 +108,19 @@ assistant init --launch-agents
 This writes four LaunchAgents to `~/Library/LaunchAgents`, each checked to be a valid plist, and prints a
 `launchctl bootstrap` command for each. Run each command it prints. The agents are:
 
-- `com.assistant.llama`: the local model on port 8080, always running;
+- `com.assistant.llama`: the local model on port 8080. It frees its memory after 10 minutes without requests and
+  reloads on the next one (the first answer after a quiet spell takes a few seconds longer);
 - `com.assistant.voice`: the voice window's server on port 8765, the event watcher, and the weekly reflection;
 - `com.assistant.jobs`: a job run at 10:00, 14:00, and 18:00;
 - `com.assistant.brief`: the morning brief at 08:30;
-- `com.assistant.hindsight`: the learning server, written only when learning is on (step 23).
+- `com.assistant.hindsight`: the learning server, written only when learning is on (step 23);
+- `com.assistant.duplex`: the live conversation engine, written only when `voice.duplex` is on (see the end).
 
 They start again at every login. To restart one, for example the voice server:
-`launchctl kickstart -k gui/$(id -u)/com.assistant.voice`.
+`launchctl kickstart -k gui/$(id -u)/com.assistant.voice`. To stop the local model completely (say, on a long
+flight), unload its agent with `launchctl bootout gui/$(id -u)/com.assistant.llama`, and bring it back with the
+`launchctl bootstrap` command printed above. While it's stopped, the brain falls back to OpenAI and the job
+applier's runs wait.
 
 ## Step 11. Run the doctor
 
@@ -270,3 +275,50 @@ Name the shortcut "Ask Assistant", then say "Hey Siri, Ask Assistant".
 
 Everyday commands: `assistant brief --print`, `assistant jobs status`, `assistant jobs pause --days 3`,
 `assistant log --days 1`. The services' logs are in `~/assistant-home/logs`.
+
+## Live conversation with a persona (optional)
+
+The window's Converse switch turns the assistant into a live conversation partner. PersonaPlex, NVIDIA's full-duplex
+speech model, runs on the Mac and listens while it talks, so you can interrupt it and it can interrupt you. When you
+ask for something to be done, the assistant takes the floor, does it, answers, and hands the floor back. It needs
+about 6 GB of memory. The model's licences (CC BY-NC 4.0 and the NVIDIA Open Model License) allow personal,
+non-commercial use only.
+
+1. Install uv, and download PersonaPlex Edge (about 5.6 GB) into your home folder:
+
+   ```
+   brew install uv
+   pip install -U 'huggingface_hub[hf_xet]'
+   hf download Mayank022/personaplex-edge-q4 --local-dir ~/personaplex-edge-q4
+   cd ~/personaplex-edge-q4 && uv sync && uv run personaplex-edge inspect --artifact . --verify
+   cd ~/assistant
+   ```
+
+2. Choose a persona. `assistant init` puts Jarvis and Ultron in `~/assistant-home/config/personas`; `voice: persona:`
+   in `assistant.yaml` picks one, and you can copy either file to make your own. To give a persona a voice from a
+   recording, save 10 to 30 seconds of clear speech next to its file, set `voice.recording` to the file's name, and
+   set `voice.rights` to who is speaking and why you may use the voice, for example "My own voice". Use only your
+   own voice or a voice actor's, with their written consent. Then check it:
+
+   ```
+   assistant persona check
+   ```
+
+3. Set `voice: duplex: true` in `assistant.yaml`, write the LaunchAgents again, and bootstrap the new one,
+   `com.assistant.duplex` (its first start builds the persona's voice, which takes a minute):
+
+   ```
+   assistant init --launch-agents
+   launchctl kickstart -k gui/$(id -u)/com.assistant.voice
+   ```
+
+4. Check that everything answers, and see the engine's built-in voices:
+
+   ```
+   assistant doctor
+   assistant persona voices
+   ```
+
+5. Open the window, tick Converse, and talk. Wear headphones: speakers can echo PersonaPlex's voice back into the
+   microphone, where it may be mistaken for you.
+

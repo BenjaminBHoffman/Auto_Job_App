@@ -71,8 +71,9 @@ class Intent(BaseModel):
 
 
 class Assistant:
-    def __init__(self, services: Services) -> None:
+    def __init__(self, services: Services, *, style: str = "") -> None:
         self.services = services
+        self.rules = BRAIN_RULES + (f"\n{style.strip()}" if style.strip() else "")
         self._lock = threading.RLock()
         self._pending: Confirm | None = None
         self._dialog: Dialog | None = None
@@ -90,6 +91,30 @@ class Assistant:
         request = " ".join(text.split())
         with self._lock:
             replies = self._route(request) if request else [Reply("I didn't catch anything.")]
+            self._turns.append((request, " ".join(reply.say for reply in replies)))
+            return replies
+
+    def handle_action(self, text: str) -> list[Reply] | None:
+        """Replies only when ``text`` asks for an action, or answers one in progress; ``None`` for conversation.
+
+        Live conversation uses this to decide when to hand off: a pending confirmation or dialog, an instant command,
+        or a brain choice of an action. A brain answer or question is left to the conversation model.
+        """
+        request = " ".join(text.split())
+        if not request:
+            return None
+        with self._lock:
+            if self._pending is None and self._dialog is None:
+                matched = next(((owner, action, slots) for owner, _plugin, action in self._actions
+                                if (slots := action.match(request)) is not None), None)
+                if matched is None:
+                    replies = self._brain(request, actions_only=True)
+                    if replies is None:
+                        return None
+                else:
+                    replies = self._run(*matched)
+            else:
+                replies = self._route(request)
             self._turns.append((request, " ".join(reply.say for reply in replies)))
             return replies
 
@@ -116,7 +141,7 @@ class Assistant:
             slots = action.match(text)
             if slots is not None:
                 return self._run(owner, action, slots)
-        return self._brain(text)
+        return self._brain(text) or [Reply(DIDNT_UNDERSTAND)]
 
     def _run(self, owner: str, action: Action, slots: Mapping[str, str]) -> list[Reply]:
         return self._present(self._safely(lambda: action.run(slots), action.description.lower()))
@@ -155,7 +180,7 @@ class Assistant:
         return [Reply(str(result))]
 
     # The brain (FR-B2) --------------------------------------------------------------------------------------------
-    def _brain(self, text: str) -> list[Reply]:
+    def _brain(self, text: str, *, actions_only: bool = False) -> list[Reply] | None:
         if not self._brain_on:
             return [Reply("My model account is out of credit, so only instant commands work right now.",
                           "Say \"help\" for the list, or add credit and restart the assistant.")]
@@ -163,7 +188,7 @@ class Assistant:
                    for owner, _plugin, action in self._actions}
         try:
             intent = self.services.llm.structured(
-                self.services.settings.brain.model, system=BRAIN_RULES, prompt=self._prompt(text, offered),
+                self.services.settings.brain.model, system=self.rules, prompt=self._prompt(text, offered),
                 schema=Intent.model_json_schema(), parse=Intent.model_validate, step="brain", max_output_tokens=400,
                 timeout=60,
             )
@@ -173,7 +198,9 @@ class Assistant:
                           "Instant commands still work.", str(exc))]
         except LLMError:
             log.warning("No model could understand a request", exc_info=True)
-            return [Reply(DIDNT_UNDERSTAND)]
+            return None if actions_only else [Reply(DIDNT_UNDERSTAND)]
+        if actions_only and (intent is None or intent.action in ("answer", "unclear")):
+            return None
         if intent is None:
             return [Reply(DIDNT_UNDERSTAND)]
         if intent.action == "answer":
@@ -183,7 +210,7 @@ class Assistant:
         chosen = offered.get(intent.action)
         if chosen is None:
             log.warning("The brain chose an action that wasn't offered: %r", intent.action)
-            return [Reply(DIDNT_UNDERSTAND)]
+            return None if actions_only else [Reply(DIDNT_UNDERSTAND)]
         owner, action = chosen
         slots = {slot.name: slot.value for slot in intent.slots if slot.name in action.slots}
         return self._run(owner, action, slots)

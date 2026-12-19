@@ -13,11 +13,14 @@ Security assumptions: no check prints a key or a secret; only whether it exists.
 
 from __future__ import annotations
 
+import json
 import os
 import socket
 import stat
+import urllib.request
 from collections.abc import Callable, Mapping
 from typing import Any
+from urllib.parse import urlsplit
 
 from . import net
 from .decisions import DEFAULT_URL
@@ -52,6 +55,8 @@ def run_doctor(home: Home, *, out: Callable[[str], None] = print,
         checks.extend(_models(services))
         checks.append(_port(services))
         checks.extend(_speech(services))
+        if services.settings.voice.duplex:
+            checks.extend(_duplex(services))
         if services.settings.learning.enabled:
             checks.append(_hindsight(services.settings.learning.url))
         checks.extend(Check("capabilities", False, warning, "Check `plugins:` in assistant.yaml.")
@@ -179,3 +184,33 @@ def _port(services: Services) -> Check:
             return Check("voice port", False, f"Port {port} is in use by another program.",
                          "Stop that program, or choose another voice.port in assistant.yaml.")
     return Check("voice port", True, f"{port} is free")
+
+
+def _duplex(services: Services, fetch: Callable[[str], Any] | None = None) -> list[Check]:
+    """Live conversation: the persona loads, the engine answers, and it offers the persona's voice."""
+    from ..voice.persona import load_persona
+
+    voice = services.settings.voice
+    try:
+        persona = load_persona(services.home, voice.persona)
+    except ConfigError as exc:
+        return [Check("persona", False, str(exc), "Fix the persona file, or set voice.persona to another one.")]
+    checks = [Check("persona", True, f"{persona.name}, speaking with "
+                    f"{'your recording' if persona.recording else 'the built-in voice ' + persona.engine_voice}")]
+    url = urlsplit(voice.duplex_url)
+    status = f"http://{url.hostname}:{url.port or 8998}/api/status"
+    try:
+        if fetch is not None:
+            data = fetch(status)
+        else:
+            with urllib.request.urlopen(status, timeout=5) as reply:
+                data = json.load(reply)
+    except (OSError, ValueError):
+        return [*checks, Check("conversation engine", False, f"nothing answered at {status}",
+                               "Start it with `assistant duplex serve`, or load com.assistant.duplex.")]
+    offered = [str(name) for name in data.get("voices") or []]
+    if persona.engine_voice not in offered:
+        return [*checks, Check("conversation engine", False, f"it doesn't offer the voice {persona.engine_voice}",
+                               "Restart the engine so it builds the persona's voice, or pick a voice from "
+                               "`assistant persona voices`.")]
+    return [*checks, Check("conversation engine", True, f"running, with {len(offered)} voices")]
